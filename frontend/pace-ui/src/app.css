@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+/*
+ * The source-invariant guard suites (src/__tests__, src/lib/__tests__) contain
+ * example class strings as test fixtures. Tailwind v4 auto-detects sources, so
+ * without this exclusion those fixtures emit ~0.4 kB of utilities that no
+ * component ever uses. Tests assert on source text, never on generated CSS.
+ */
+@source not "./**/__tests__/**";
+
+/*
+ * FORGE design tokens.
+ * navy   #0b1f3a → 218 67% 14%
+ * navy-2 #11294d → 218 64% 19% (elevated surface)
+ * amber  #f5b400 → 44  100% 48% (action / accent)
+ * text   #e9eef7 → 218 39% 94%
+ * muted  #98a3b8 → 218 17% 65%
+ * line   rgba(255,255,255,0.08)
+ *
+ * Same palette is used by the FORGE landing page and the ArchitectIQ UI
+ * so the three surfaces feel like one product.
+ */
+@layer base {
+  :root {
+    --background: 218 67% 14%;
+    --foreground: 218 39% 94%;
+    --card: 218 64% 19%;
+    --card-foreground: 218 39% 94%;
+    --popover: 218 64% 19%;
+    --popover-foreground: 218 39% 94%;
+    --primary: 44 100% 48%;
+    --primary-foreground: 218 67% 14%;
+    --secondary: 218 50% 24%;
+    --secondary-foreground: 218 39% 94%;
+    --muted: 218 50% 24%;
+    --muted-foreground: 218 17% 65%;
+    --accent: 44 100% 48%;
+    --accent-foreground: 218 67% 14%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 98%;
+    --border: 218 35% 30%;
+    --input: 218 50% 24%;
+    --ring: 44 100% 48%;
+    --radius: 0.5rem;
+  }
+}
+
+* {
+  border-color: hsl(var(--border));
+}
+
+body {
+  background:
+    radial-gradient(circle at 20% 0%, hsl(218 64% 19%) 0%, hsl(218 67% 14%) 70%);
+  color: hsl(var(--foreground));
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  min-height: 100vh;
+}

@@ -1,0 +1,304 @@
+"""
+FORGE in-account installer stack.
+
+Deploys ONE thing the customer launches — a CodeBuild project plus a
+custom resource that runs it — and that build stands up the full FORGE
+application (all five stacks + both UIs) inside the customer's own
+account. There is no public S3 bucket anywhere in the path: the FORGE
+source travels as a private CDK asset that lands in the customer's own
+CDK bootstrap bucket, and CodeBuild pulls the source from there.
+
+Why this exists: FORGE's normal deploy (scripts/deploy.sh) is a
+developer-laptop pipeline — esbuild, cdk deploy, vite build, s3 sync.
+A self-serve / Innovation Sandbox customer can't run that by hand. This
+stack moves the whole pipeline into the account behind a single launch.
+
+Flow:
+  cdk deploy (installer)  ->  asset uploaded to the account's bootstrap
+  bucket  ->  CodeBuild project created  ->  custom resource starts the
+  build and waits  ->  build runs infra/installer/buildspec.yml (the
+  deploy.sh equivalent)  ->  stack CREATE_COMPLETE once FORGE is live.
+
+Teardown: delete this stack (removes the CodeBuild project + installer
+role), then `cdk destroy --all --context config=sandbox` from a build, or
+delete the five Forge* stacks in the console. The sandbox config uses
+DESTROY removal so nothing is retained.
+"""
+import aws_cdk as cdk
+from aws_cdk import (
+    aws_codebuild as codebuild,
+    aws_iam as iam,
+    aws_lambda as _lambda,
+    aws_logs as logs,
+    aws_s3_assets as s3_assets,
+    custom_resources as cr,
+    CfnOutput,
+    CfnParameter,
+    Duration,
+    RemovalPolicy,
+)
+from constructs import Construct
+
+
+# Paths (relative to this file: infra/stacks/installer.py) excluded from
+# the source asset. Keeps generated and developer-local content out of what
+# CodeBuild unpacks. Mirrors .gitignore intent.
+_ASSET_EXCLUDES = [
+    ".git",
+    "**/.git",
+    ".venv",
+    "**/.venv",
+    "**/.env",
+    "**/node_modules",
+    "**/dist",
+    "**/dist-test",
+    "infra/cdk.out",
+    "seed/generated",
+    "**/__pycache__",
+    "**/*.pyc",
+]
+
+
+class InstallerStack(cdk.Stack):
+    def __init__(self, scope: Construct, id: str, **kwargs):
+        super().__init__(scope, id, **kwargs)
+
+        seed_param = CfnParameter(
+            self, "SeedSampleData",
+            type="String",
+            allowed_values=["yes", "no"],
+            default="no",
+            description=(
+                "Load the curated FORGE sample dataset after deploy "
+                "(9 evaluations + sample workloads). 'no' leaves the "
+                "deployment empty."
+            ),
+        )
+        config_param = CfnParameter(
+            self, "ForgeConfig",
+            type="String",
+            default="sandbox",
+            description=(
+                "Deployment config name under infra/deployments/. "
+                "Leave as 'sandbox' for a self-serve install."
+            ),
+        )
+
+        # --- FORGE source as a private asset (lands in the account's own
+        # CDK bootstrap bucket; never public). ---
+        # The asset root is the repo root, two levels up from this file.
+        source_asset = s3_assets.Asset(
+            self, "ForgeSource",
+            path="..",  # repo root relative to infra/ (cdk app cwd)
+            exclude=_ASSET_EXCLUDES,
+        )
+
+        # --- CodeBuild service role ---
+        # This role deploys the entire FORGE application, so it is broad by
+        # necessity: it creates IAM roles, Cognito pools, CloudFront, API
+        # Gateway, Lambda, DynamoDB, S3, and (optionally) Bedrock/AOSS
+        # resources via CloudFormation. It is scoped to what the deploy
+        # touches rather than raw AdministratorAccess, and it lives only
+        # for the life of the installer stack. A reviewer should read this
+        # as "the CI role that runs cdk deploy for this app."
+        build_role = iam.Role(
+            self, "InstallerBuildRole",
+            assumed_by=iam.ServicePrincipal("codebuild.amazonaws.com"),
+            description="Runs the FORGE in-account installer build.",
+        )
+
+        # CDK deploys through CloudFormation using the bootstrap
+        # deploy/exec roles; the build must be able to assume the CDK
+        # bootstrap roles and drive CloudFormation + read/write the
+        # bootstrap asset bucket.
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="AssumeCdkBootstrapRoles",
+            actions=["sts:AssumeRole"],
+            resources=[
+                f"arn:{self.partition}:iam::{self.account}:role/cdk-*"
+            ],
+        ))
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="CloudFormationDriver",
+            actions=["cloudformation:*"],
+            resources=["*"],
+        ))
+        # Fetch the source asset from the bootstrap bucket.
+        source_asset.grant_read(build_role)
+        # Read stack outputs / describe resources for the post-build UI
+        # sync + invalidation, and run the seed loader.
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="DeploySupport",
+            actions=[
+                "s3:*", "cloudfront:*", "dynamodb:*",
+                "sts:GetCallerIdentity",
+                "ssm:GetParameter", "ssm:GetParameters",
+                "ecr:GetAuthorizationToken",
+            ],
+            resources=["*"],
+        ))
+
+        log_group = logs.LogGroup(
+            self, "InstallerLogs",
+            retention=logs.RetentionDays.ONE_WEEK,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+
+        project = codebuild.Project(
+            self, "InstallerProject",
+            project_name="forge-installer",
+            role=build_role,
+            timeout=Duration.hours(1),
+            environment=codebuild.BuildEnvironment(
+                build_image=codebuild.LinuxBuildImage.STANDARD_7_0,
+                compute_type=codebuild.ComputeType.MEDIUM,
+                privileged=False,
+            ),
+            source=codebuild.Source.s3(
+                bucket=source_asset.bucket,
+                path=source_asset.s3_object_key,
+            ),
+            build_spec=codebuild.BuildSpec.from_source_filename(
+                "infra/installer/buildspec.yml",
+            ),
+            logging=codebuild.LoggingOptions(
+                cloud_watch=codebuild.CloudWatchLoggingOptions(
+                    log_group=log_group,
+                ),
+            ),
+            environment_variables={
+                "FORGE_CONFIG": codebuild.BuildEnvironmentVariable(
+                    value=config_param.value_as_string,
+                ),
+                "SEED_SAMPLE_DATA": codebuild.BuildEnvironmentVariable(
+                    value=seed_param.value_as_string,
+                ),
+            },
+        )
+
+        # --- Custom resource: start the build and wait for it ---
+        # onEvent starts a build and returns its id; isComplete polls the
+        # build status until it finishes, failing the stack if the build
+        # fails. This makes stack CREATE_COMPLETE mean "FORGE is live".
+        on_event = _lambda.Function(
+            self, "InstallerTrigger",
+            runtime=_lambda.Runtime.PYTHON_3_12,
+            handler="index.on_event",
+            timeout=Duration.minutes(2),
+            code=_lambda.Code.from_inline(_TRIGGER_CODE),
+            environment={"PROJECT_NAME": project.project_name},
+        )
+        is_complete = _lambda.Function(
+            self, "InstallerPoll",
+            runtime=_lambda.Runtime.PYTHON_3_12,
+            handler="index.is_complete",
+            timeout=Duration.minutes(2),
+            code=_lambda.Code.from_inline(_TRIGGER_CODE),
+        )
+        for fn in (on_event, is_complete):
+            fn.add_to_role_policy(iam.PolicyStatement(
+                actions=[
+                    "codebuild:StartBuild",
+                    "codebuild:BatchGetBuilds",
+                ],
+                resources=[project.project_arn],
+            ))
+
+        provider = cr.Provider(
+            self, "InstallerProvider",
+            on_event_handler=on_event,
+            is_complete_handler=is_complete,
+            query_interval=Duration.seconds(30),
+            total_timeout=Duration.hours(1),
+        )
+
+        # Re-run the build whenever the source asset changes (redeploys of
+        # the installer pick up new source), via the asset hash property.
+        install = cdk.CustomResource(
+            self, "RunInstaller",
+            service_token=provider.service_token,
+            properties={
+                "SourceHash": source_asset.asset_hash,
+                "SeedSampleData": seed_param.value_as_string,
+                "ForgeConfig": config_param.value_as_string,
+            },
+        )
+        install.node.add_dependency(project)
+
+        CfnOutput(
+            self, "InstallerProjectName",
+            value=project.project_name,
+            description="CodeBuild project that installs FORGE.",
+        )
+        CfnOutput(
+            self, "InstallerLogGroup",
+            value=log_group.log_group_name,
+            description="Watch this log group for install progress.",
+        )
+        CfnOutput(
+            self, "NextStep",
+            value=(
+                "When this stack reaches CREATE_COMPLETE, read the "
+                "ForgeFrontend stack's DistributionUrl output for the "
+                "live FORGE URL."
+            ),
+        )
+
+
+# Inline handler for both onEvent (start build) and isComplete (poll).
+# Kept inline so the installer is a single self-contained stack with no
+# extra asset to package.
+_TRIGGER_CODE = r'''
+import os
+import boto3
+
+cb = boto3.client("codebuild")
+
+
+def on_event(event, context):
+    request_type = event.get("RequestType")
+    if request_type == "Delete":
+        # Nothing to do on delete — tearing down FORGE is a separate,
+        # explicit action (cdk destroy / delete the Forge* stacks).
+        return {"PhysicalResourceId": event.get("PhysicalResourceId", "forge-installer")}
+
+    project = os.environ["PROJECT_NAME"]
+    props = event.get("ResourceProperties", {})
+    env_overrides = [
+        {"name": "SEED_SAMPLE_DATA",
+         "value": props.get("SeedSampleData", "no"),
+         "type": "PLAINTEXT"},
+        {"name": "FORGE_CONFIG",
+         "value": props.get("ForgeConfig", "sandbox"),
+         "type": "PLAINTEXT"},
+    ]
+    resp = cb.start_build(
+        projectName=project,
+        environmentVariablesOverride=env_overrides,
+    )
+    build_id = resp["build"]["id"]
+    return {
+        "PhysicalResourceId": build_id,
+        "Data": {"BuildId": build_id},
+    }
+
+
+def is_complete(event, context):
+    if event.get("RequestType") == "Delete":
+        return {"IsComplete": True}
+
+    build_id = event["PhysicalResourceId"]
+    builds = cb.batch_get_builds(ids=[build_id]).get("builds", [])
+    if not builds:
+        return {"IsComplete": False}
+    status = builds[0]["buildStatus"]
+    if status == "IN_PROGRESS":
+        return {"IsComplete": False}
+    if status == "SUCCEEDED":
+        return {"IsComplete": True, "Data": {"BuildStatus": status}}
+    # FAILED / FAULT / STOPPED / TIMED_OUT -> fail the stack loudly.
+    raise Exception(
+        f"FORGE installer build {build_id} finished with status {status}. "
+        f"Check the InstallerLogGroup for details."
+    )
+'''

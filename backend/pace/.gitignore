@@ -1,0 +1,4 @@
+# Test bundles produced by the second esbuild pass (#100). The root
+# .gitignore already covers dist/; this covers the test output without
+# editing the shared root file.
+dist-test/

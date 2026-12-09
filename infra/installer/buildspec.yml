@@ -1,0 +1,112 @@
+version: 0.2
+
+# FORGE in-account installer buildspec.
+#
+# Runs inside the customer's account via CodeBuild (started by the
+# ForgeInstaller stack's custom resource). CodeBuild's source is the FORGE
+# repo, delivered as a private CDK asset in the customer's OWN bootstrap
+# bucket — there is no public S3 anywhere in this path.
+#
+# This is the scripts/deploy.sh pipeline, adapted to run unattended:
+#   1. install toolchain (Node deps, CDK, Python deps)
+#   2. bootstrap CDK in this account/region if needed
+#   3. esbuild the PACE TypeScript Lambdas
+#   4. cdk deploy --all --context config=sandbox
+#   5. read CFN outputs, build both UIs, sync to the frontend bucket,
+#      invalidate CloudFront
+#   6. if $SEED_SAMPLE_DATA == "yes", load the curated sample dataset
+#
+# Environment variables provided by the CodeBuild project (installer.py):
+#   FORGE_CONFIG        deployment config name (default: sandbox)
+#   SEED_SAMPLE_DATA    "yes" | "no"  (default: no)
+#   AWS_REGION          injected by CodeBuild
+
+env:
+  variables:
+    FORGE_CONFIG: "sandbox"
+    SEED_SAMPLE_DATA: "no"
+    # cdk deploy in CI: never prompt for IAM approval.
+    CI: "true"
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+      python: 3.12
+    commands:
+      - echo "==> Installing AWS CDK CLI"
+      - npm install -g aws-cdk@2
+      - echo "==> Installing infra Python deps"
+      - python3 -m pip install --upgrade pip >/dev/null
+      - python3 -m pip install -r infra/requirements.txt >/dev/null
+
+  pre_build:
+    commands:
+      - export AWS_DEFAULT_REGION="${AWS_REGION}"
+      - ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+      - echo "==> Account ${ACCOUNT_ID} region ${AWS_REGION} config ${FORGE_CONFIG}"
+      # Bootstrap the environment for CDK assets if it isn't already. This
+      # is idempotent; a second run is a no-op.
+      - echo "==> cdk bootstrap (idempotent)"
+      - cdk bootstrap "aws://${ACCOUNT_ID}/${AWS_REGION}"
+      - echo "==> Building PACE TypeScript Lambdas (esbuild)"
+      - (cd backend/pace && npm ci --no-audit --no-fund && npm run build)
+
+  build:
+    commands:
+      - echo "==> cdk deploy --all --context config=${FORGE_CONFIG}"
+      - (cd infra && cdk deploy --all --require-approval never --context config="${FORGE_CONFIG}")
+
+  post_build:
+    commands:
+      # Resolve outputs from the deployed stacks.
+      - |
+        cfn_output() {
+          aws cloudformation describe-stacks --stack-name "$1" \
+            --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue" \
+            --output text 2>/dev/null | tr -d '\r'
+        }
+      - export USER_POOL_ID="$(cfn_output ForgeShared UserPoolId)"
+      - export APP_CLIENT_ID="$(cfn_output ForgeShared AppClientId)"
+      - export TABLE_NAME="$(cfn_output ForgeShared TableName)"
+      - export POLICY_BUCKET="$(cfn_output ForgeShared PolicyBucketName)"
+      - export BUCKET="$(cfn_output ForgeFrontend FrontendBucketName)"
+      - export DISTRIBUTION_URL="$(cfn_output ForgeFrontend DistributionUrl)"
+      - echo "    Distribution: ${DISTRIBUTION_URL}"
+      - echo "==> Building frontends (vite)"
+      - |
+        # Auth provider drives which sign-in UI the SPA renders. Read it
+        # from the deployment config so a non-sandbox FORGE_CONFIG still
+        # builds the correct UI (matches scripts/deploy.sh behavior).
+        AUTH_PROVIDER="$(python3 -c 'import sys,yaml; cfg=yaml.safe_load(open(sys.argv[1])) or {}; print((cfg.get("auth") or {}).get("provider", "cognito"))' "infra/deployments/${FORGE_CONFIG}.yaml" 2>/dev/null || echo cognito)"
+        echo "    auth provider: ${AUTH_PROVIDER}"
+        for ui in pace-ui architect-ui; do
+          ( cd "frontend/$ui" \
+            && npm ci --no-audit --no-fund \
+            && VITE_API_URL="__SAME_ORIGIN__" VITE_AUTH_PROVIDER="${AUTH_PROVIDER}" npm run build )
+        done
+      - echo "==> Syncing UIs to the frontend bucket"
+      - aws s3 sync frontend/pace-ui/dist "s3://${BUCKET}/evaluate" --delete
+      - aws s3 sync frontend/architect-ui/dist "s3://${BUCKET}/architect" --delete
+      - |
+        if [ -f frontend/landing/index.html ]; then
+          aws s3 cp frontend/landing/index.html "s3://${BUCKET}/landing/index.html" --content-type "text/html"
+        fi
+      - echo "==> Invalidating CloudFront"
+      - |
+        DIST_ID="$(aws cloudformation describe-stack-resources --stack-name ForgeFrontend \
+          --query "StackResources[?ResourceType=='AWS::CloudFront::Distribution'].PhysicalResourceId | [0]" \
+          --output text 2>/dev/null || true)"
+        if [ -n "${DIST_ID}" ] && [ "${DIST_ID}" != "None" ]; then
+          aws cloudfront create-invalidation --distribution-id "${DIST_ID}" --paths '/*' >/dev/null
+        fi
+      # Opt-in sample data. Default is "no" -> the deployment stays empty.
+      - |
+        if [ "${SEED_SAMPLE_DATA}" = "yes" ]; then
+          echo "==> Loading curated sample data (SeedSampleData=yes)"
+          TABLE_NAME="${TABLE_NAME}" POLICY_BUCKET="${POLICY_BUCKET}" \
+            bash scripts/forge-seed.sh
+        else
+          echo "==> SeedSampleData=no — deployment starts empty."
+        fi
+      - echo "FORGE deploy complete. URL: ${DISTRIBUTION_URL}"

@@ -1,0 +1,3 @@
+# Optional developer and release-validation tools.
+-r requirements.txt
+cdk-nag==2.38.2
