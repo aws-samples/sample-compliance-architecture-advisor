@@ -365,39 +365,28 @@ class ArchitectApiStack(cdk.Stack):
             ),
         )
 
-        # An HTTPS listener REQUIRES at least one certificate — passing
-        # certificates=[] makes the deploy fail. Use the ACM cert from
-        # config (network.certificate_arn) when provided; otherwise fall
-        # back to an HTTP listener so the stack still deploys. The ALB is
-        # internal (private isolated subnets, WAF-fronted, IP-allowlisted),
-        # so plaintext on the internal hop is acceptable for non-prod; set
-        # network.certificate_arn for a production private deployment.
+        # An HTTPS listener REQUIRES at least one certificate. Private
+        # deployments must provide network.certificate_arn; fail closed
+        # rather than silently serving an unencrypted endpoint.
         cert_arn = config.get("network", {}).get("certificate_arn", "")
-        if cert_arn:
-            listener = alb.add_listener(
-                "HttpsListener",
-                port=443,
-                protocol=elbv2.ApplicationProtocol.HTTPS,
-                certificates=[
-                    elbv2.ListenerCertificate.from_arn(cert_arn)
-                ],
-                default_action=elbv2.ListenerAction.fixed_response(
-                    404,
-                    content_type="application/json",
-                    message_body='{"error":"not found"}',
-                ),
+        if not cert_arn:
+            raise ValueError(
+                "Private deployments require network.certificate_arn. "
+                "Plaintext HTTP listeners are not supported."
             )
-        else:
-            listener = alb.add_listener(
-                "HttpListener",
-                port=80,
-                protocol=elbv2.ApplicationProtocol.HTTP,
-                default_action=elbv2.ListenerAction.fixed_response(
-                    404,
-                    content_type="application/json",
-                    message_body='{"error":"not found"}',
-                ),
-            )
+        listener = alb.add_listener(
+            "HttpsListener",
+            port=443,
+            protocol=elbv2.ApplicationProtocol.HTTPS,
+            certificates=[
+                elbv2.ListenerCertificate.from_arn(cert_arn)
+            ],
+            default_action=elbv2.ListenerAction.fixed_response(
+                404,
+                content_type="application/json",
+                message_body='{"error":"not found"}',
+            ),
+        )
 
         no_hc = elbv2.HealthCheck(enabled=False)
         listener.add_targets(

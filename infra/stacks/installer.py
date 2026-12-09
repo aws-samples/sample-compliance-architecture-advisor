@@ -118,12 +118,35 @@ class InstallerStack(cdk.Stack):
                 f"arn:{self.partition}:iam::{self.account}:role/cdk-*"
             ],
         ))
+        forge_stack_resources = [
+            (
+                f"arn:{self.partition}:cloudformation:{self.region}:"
+                f"{self.account}:stack/Forge*/*"
+            ),
+            (
+                f"arn:{self.partition}:cloudformation:{self.region}:"
+                f"{self.account}:changeSet/*"
+            ),
+        ]
         build_role.add_to_policy(iam.PolicyStatement(
             sid="CloudFormationDriver",
             actions=[
                 "cloudformation:CreateStack",
                 "cloudformation:UpdateStack",
                 "cloudformation:DeleteStack",
+                "cloudformation:CreateChangeSet",
+                "cloudformation:ExecuteChangeSet",
+                "cloudformation:DeleteChangeSet",
+                "cloudformation:ContinueUpdateRollback",
+                "cloudformation:RollbackStack",
+                "cloudformation:TagResource",
+                "cloudformation:UntagResource",
+            ],
+            resources=forge_stack_resources,
+        ))
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="CloudFormationInspect",
+            actions=[
                 "cloudformation:DescribeStacks",
                 "cloudformation:DescribeStackEvents",
                 "cloudformation:DescribeStackResource",
@@ -133,23 +156,19 @@ class InstallerStack(cdk.Stack):
                 "cloudformation:ListStackResources",
                 "cloudformation:ListStacks",
                 "cloudformation:ValidateTemplate",
-                "cloudformation:CreateChangeSet",
                 "cloudformation:DescribeChangeSet",
-                "cloudformation:ExecuteChangeSet",
-                "cloudformation:DeleteChangeSet",
                 "cloudformation:ListChangeSets",
-                "cloudformation:ContinueUpdateRollback",
-                "cloudformation:RollbackStack",
-                "cloudformation:TagResource",
-                "cloudformation:UntagResource",
             ],
             resources=["*"],
         ))
         # Fetch the source asset from the bootstrap bucket.
         source_asset.grant_read(build_role)
-        # The post-build UI sync and invalidation need only the operations
-        # below. Keep actions explicit instead of granting service-wide
-        # wildcards on every resource.
+        # Post-build UI sync and invalidation use FORGE-scoped resources.
+        # The bucket names are CDK-generated from the FORGE stack names, so
+        # the arn:aws:s3:::forge* pattern covers only this application's
+        # buckets in the account. The distribution ID is unknown until
+        # deployment, so invalidation is limited to CloudFront distribution
+        # ARNs rather than every resource type.
         build_role.add_to_policy(iam.PolicyStatement(
             sid="FrontendAssetSync",
             actions=[
@@ -162,7 +181,10 @@ class InstallerStack(cdk.Stack):
                 "s3:AbortMultipartUpload",
                 "s3:ListMultipartUploadParts",
             ],
-            resources=["*"],
+            resources=[
+                f"arn:{self.partition}:s3:::forge*",
+                f"arn:{self.partition}:s3:::forge*/*",
+            ],
         ))
         build_role.add_to_policy(iam.PolicyStatement(
             sid="FrontendInvalidation",
@@ -171,7 +193,12 @@ class InstallerStack(cdk.Stack):
                 "cloudfront:GetInvalidation",
                 "cloudfront:GetDistribution",
             ],
-            resources=["*"],
+            resources=[
+                (
+                    f"arn:{self.partition}:cloudfront::{self.account}:"
+                    "distribution/*"
+                ),
+            ],
         ))
         build_role.add_to_policy(iam.PolicyStatement(
             sid="SeedDataAccess",
@@ -184,7 +211,16 @@ class InstallerStack(cdk.Stack):
                 "dynamodb:Scan",
                 "dynamodb:DescribeTable",
             ],
-            resources=["*"],
+            resources=[
+                (
+                    f"arn:{self.partition}:dynamodb:{self.region}:"
+                    f"{self.account}:table/Forge*"
+                ),
+                (
+                    f"arn:{self.partition}:dynamodb:{self.region}:"
+                    f"{self.account}:table/Forge*/index/*"
+                ),
+            ],
         ))
         build_role.add_to_policy(iam.PolicyStatement(
             sid="DeploymentSupport",
