@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm'
 import mermaid from 'mermaid'
 import { sanitizeSvg } from '../lib/sanitize-svg'
 import { linkifyServices } from '../components/ServiceLinker'
+import SafeSvg from '../components/SafeSvg'
 
 // Lazy so @react-pdf/renderer is code-split out of the main bundle.
 const ExportPdfButton = lazy(() => import('../components/ExportPdfButton'))
@@ -312,8 +313,10 @@ export default function ViewArchitecture() {
                 </div>
               </div>
               <div className="diagram-modal-content" ref={modalContentRef}>
-                <div style={{ width: `${zoom * 100}%`, transition: 'width 0.1s' }}
-                  dangerouslySetInnerHTML={{ __html: diagramSvg }} />
+                <SafeSvg
+                  svg={diagramSvg}
+                  style={{ width: `${zoom * 100}%`, transition: 'width 0.1s' }}
+                />
               </div>
             </div>
           </div>
@@ -337,8 +340,9 @@ export default function ViewArchitecture() {
                   <>
                     <p style={{ fontSize: 13, color: '#999', margin: '0 0 8px' }}>Click diagram to enlarge</p>
                     <div className="diagram-container" style={{ cursor: 'pointer' }}
-                      onClick={() => setDiagramModal(true)}
-                      dangerouslySetInnerHTML={{ __html: diagramSvg }} />
+                      onClick={() => setDiagramModal(true)}>
+                      <SafeSvg svg={diagramSvg} />
+                    </div>
                   </>
                 ) : (
                   <>

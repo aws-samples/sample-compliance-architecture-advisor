@@ -3,18 +3,11 @@ from aws_cdk import (
     aws_s3 as s3,
     aws_cloudfront as cloudfront,
     aws_cloudfront_origins as origins,
-    aws_iam as iam,
     aws_wafv2 as wafv2,
     CfnOutput,
     RemovalPolicy,
 )
 from constructs import Construct
-
-# serve_method values that are served by the S3 static-website path
-# (#36). `alb` is govcloud/iso's declared method; neither partition has a
-# VPC in this app and ALB cannot target S3 natively, so the website
-# endpoint is the serving mechanism there. See _configure_s3_website.
-S3_WEBSITE_SERVE_METHODS = ("s3_website", "alb")
 
 
 class FrontendStack(cdk.Stack):
@@ -44,58 +37,20 @@ class FrontendStack(cdk.Stack):
         serve_method = config.get(
             "frontend", {},
         ).get("serve_method", "cloudfront")
-        frontend_cfg = config.get("frontend", {})
+        if serve_method != "cloudfront":
+            raise ValueError(
+                "The public FORGE sample supports only "
+                "frontend.serve_method=cloudfront."
+            )
         waf_cfg = config.get("waf", {})
 
-        # Bucket shape depends on the serving path (#36). The CloudFront
-        # path keeps the original private-bucket configuration verbatim —
-        # OAI reads it and no public access is ever needed. The website
-        # path needs website documents and, if (and only if) the operator
-        # has opted in, a relaxed public-access block so a bucket policy
-        # can be attached. Default stays BLOCK_ALL.
-        website_enabled = serve_method in S3_WEBSITE_SERVE_METHODS
-        # Deliberately NOT falling back to waf.allowed_cidrs. Reusing the
-        # WAF allowlist would mean flipping serve_method on a config that
-        # already has one (private has RFC1918 ranges) silently relaxed the
-        # bucket's public-access block. Opting a bucket open is its own
-        # decision and needs its own key.
-        website_allowed_cidrs = frontend_cfg.get("allowed_cidrs", [])
-        website_public_read = frontend_cfg.get("public_read", False)
-        # Fail closed: without an explicit allowlist or an explicit
-        # public_read opt-in we do NOT relax the bucket's public-access
-        # block and do NOT attach a read policy. The stack then behaves
-        # exactly as it did before this change (bucket only) rather than
-        # silently publishing a bucket in a FedRAMP/IL4/SECRET partition.
-        website_reachable = website_enabled and bool(
-            website_allowed_cidrs or website_public_read
-        )
-
-        bucket_kwargs = {
-            "removal_policy": RemovalPolicy.DESTROY,
-            "auto_delete_objects": True,
-        }
-        if website_reachable:
-            bucket_kwargs["website_index_document"] = "index.html"
-            # SPA fallback: unknown paths under /evaluate/ and
-            # /architect/ resolve to the app shell instead of an S3 404.
-            bucket_kwargs["website_error_document"] = "index.html"
-            bucket_kwargs["block_public_access"] = s3.BlockPublicAccess(
-                block_public_acls=True,
-                ignore_public_acls=True,
-                # Both must be False for a bucket policy that grants
-                # s3:GetObject to be attachable AND honored. This is the
-                # one deliberate relaxation, gated on the operator's
-                # explicit opt-in above.
-                block_public_policy=False,
-                restrict_public_buckets=False,
-            )
-        else:
-            bucket_kwargs["block_public_access"] = (
-                s3.BlockPublicAccess.BLOCK_ALL
-            )
-
+        # CloudFront reads this bucket through OAI. Public access stays
+        # blocked in every configuration.
         frontend_bucket = s3.Bucket(
-            self, "FrontendBucket", **bucket_kwargs,
+            self, "FrontendBucket",
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
         )
 
         CfnOutput(
@@ -104,18 +59,6 @@ class FrontendStack(cdk.Stack):
         )
         CfnOutput(self, "ApiUrl", value=api_url or "")
         CfnOutput(self, "PaceApiUrl", value=pace_api_url or "")
-
-        if serve_method != "cloudfront":
-            self.frontend_bucket = frontend_bucket
-            self._configure_s3_website(
-                frontend_bucket,
-                serve_method=serve_method,
-                website_enabled=website_enabled,
-                website_reachable=website_reachable,
-                allowed_cidrs=website_allowed_cidrs,
-                public_read=website_public_read,
-            )
-            return
 
         oai = cloudfront.OriginAccessIdentity(self, "OAI")
         frontend_bucket.grant_read(oai)
@@ -293,109 +236,6 @@ function handler(event) {
 
         self.distribution = distribution
         self.frontend_bucket = frontend_bucket
-
-    def _configure_s3_website(
-        self, bucket, serve_method, website_enabled,
-        website_reachable, allowed_cidrs, public_read,
-    ):
-        """Serving path for the partitions that have no CloudFront (#36).
-
-        govcloud and iso declare `serve_method: alb`, and private declares
-        `internal_alb`. Before this method existed, all three fell through
-        an early return that created the bucket and emitted
-        `DistributionUrl: "N/A"` — no serving resource of any kind, so
-        three of five partitions could not deliver the UI at all.
-
-        What this does implement: S3 static website hosting on the same
-        frontend bucket, gated behind an explicit operator opt-in.
-        `frontend.allowed_cidrs` scopes anonymous reads by source IP;
-        `frontend.public_read: true` is the unrestricted alternative. With
-        neither set the bucket stays BLOCK_ALL and no policy is attached —
-        a deliberate fail-closed default, because relaxing a bucket's
-        public-access block in a FedRAMP-High / IL4 / SECRET partition is
-        the operator's call, not a default this code should make for them.
-        Note that either opt-in necessarily turns OFF BlockPublicPolicy and
-        RestrictPublicBuckets (S3 website endpoints are anonymous-read by
-        construction), which `snyk iac test` reports as two High findings.
-        That tradeoff is the reason this is opt-in and not the default.
-
-        What this does NOT implement: a real load balancer in front of S3.
-        An ALB cannot target an S3 bucket natively; doing it properly needs
-        either a proxy Lambda target (handler code, which lives outside
-        infra/) or IP targets pointing at an S3 interface-endpoint ENI
-        (a custom resource to resolve the ENI addresses). `internal_alb`
-        (private) therefore still has no UI target — the private partition
-        is internet-isolated, so the public website endpoint is NOT a
-        valid substitute there and is intentionally not offered.
-        """
-        if not website_enabled:
-            # internal_alb (private) and any future method.
-            CfnOutput(
-                self, "DistributionUrl",
-                value=(
-                    f"N/A — serve_method '{serve_method}' has no serving "
-                    "resource. An internal ALB cannot target S3 directly; "
-                    "it needs a proxy target. UI is NOT served."
-                ),
-            )
-            return
-
-        if not website_reachable:
-            CfnOutput(
-                self, "DistributionUrl",
-                value=(
-                    "N/A — S3 website hosting is configured but not "
-                    "enabled: set frontend.allowed_cidrs (preferred) or "
-                    "frontend.public_read: true to make the UI readable. "
-                    "Bucket remains private; UI is NOT served."
-                ),
-            )
-            return
-
-        if allowed_cidrs:
-            bucket.add_to_resource_policy(iam.PolicyStatement(
-                sid="AllowWebsiteReadFromAllowedCIDRs",
-                effect=iam.Effect.ALLOW,
-                principals=[iam.AnyPrincipal()],
-                actions=["s3:GetObject"],
-                resources=[f"{bucket.bucket_arn}/*"],
-                conditions={
-                    "IpAddress": {"aws:SourceIp": allowed_cidrs},
-                },
-            ))
-            access_note = f"source-IP restricted to {allowed_cidrs}"
-        else:
-            bucket.add_to_resource_policy(iam.PolicyStatement(
-                sid="AllowWebsitePublicRead",
-                effect=iam.Effect.ALLOW,
-                principals=[iam.AnyPrincipal()],
-                actions=["s3:GetObject"],
-                resources=[f"{bucket.bucket_arn}/*"],
-            ))
-            access_note = (
-                "UNRESTRICTED anonymous read (frontend.public_read: true)"
-            )
-
-        website_url = bucket.bucket_website_url
-
-        # DistributionUrl keeps its name so deploy tooling that reads the
-        # output for "where is the UI" keeps working across serve methods.
-        CfnOutput(self, "DistributionUrl", value=website_url)
-        CfnOutput(
-            self, "WebsiteAccessMode", value=access_note,
-        )
-        CfnOutput(
-            self, "PaceUrl", value=f"{website_url}/evaluate/",
-        )
-        CfnOutput(
-            self, "ArchitectUrl", value=f"{website_url}/architect/",
-        )
-        # The deploy script uploads the landing page under `landing/`, so
-        # the site root is not the landing page on the website endpoint
-        # (unlike CloudFront, which rewrites `/` via a viewer function).
-        CfnOutput(
-            self, "LandingUrl", value=f"{website_url}/landing/",
-        )
 
     def _create_cloudfront_waf(self, waf_cfg):
         """Create a WAF WebACL for CloudFront (must be CLOUDFRONT scope).

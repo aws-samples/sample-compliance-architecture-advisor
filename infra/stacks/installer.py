@@ -120,19 +120,78 @@ class InstallerStack(cdk.Stack):
         ))
         build_role.add_to_policy(iam.PolicyStatement(
             sid="CloudFormationDriver",
-            actions=["cloudformation:*"],
+            actions=[
+                "cloudformation:CreateStack",
+                "cloudformation:UpdateStack",
+                "cloudformation:DeleteStack",
+                "cloudformation:DescribeStacks",
+                "cloudformation:DescribeStackEvents",
+                "cloudformation:DescribeStackResource",
+                "cloudformation:DescribeStackResources",
+                "cloudformation:GetTemplate",
+                "cloudformation:GetTemplateSummary",
+                "cloudformation:ListStackResources",
+                "cloudformation:ListStacks",
+                "cloudformation:ValidateTemplate",
+                "cloudformation:CreateChangeSet",
+                "cloudformation:DescribeChangeSet",
+                "cloudformation:ExecuteChangeSet",
+                "cloudformation:DeleteChangeSet",
+                "cloudformation:ListChangeSets",
+                "cloudformation:ContinueUpdateRollback",
+                "cloudformation:RollbackStack",
+                "cloudformation:TagResource",
+                "cloudformation:UntagResource",
+            ],
             resources=["*"],
         ))
         # Fetch the source asset from the bootstrap bucket.
         source_asset.grant_read(build_role)
-        # Read stack outputs / describe resources for the post-build UI
-        # sync + invalidation, and run the seed loader.
+        # The post-build UI sync and invalidation need only the operations
+        # below. Keep actions explicit instead of granting service-wide
+        # wildcards on every resource.
         build_role.add_to_policy(iam.PolicyStatement(
-            sid="DeploySupport",
+            sid="FrontendAssetSync",
             actions=[
-                "s3:*", "cloudfront:*", "dynamodb:*",
+                "s3:ListBucket",
+                "s3:GetBucketLocation",
+                "s3:GetBucketVersioning",
+                "s3:GetObject",
+                "s3:PutObject",
+                "s3:DeleteObject",
+                "s3:AbortMultipartUpload",
+                "s3:ListMultipartUploadParts",
+            ],
+            resources=["*"],
+        ))
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="FrontendInvalidation",
+            actions=[
+                "cloudfront:CreateInvalidation",
+                "cloudfront:GetInvalidation",
+                "cloudfront:GetDistribution",
+            ],
+            resources=["*"],
+        ))
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="SeedDataAccess",
+            actions=[
+                "dynamodb:BatchWriteItem",
+                "dynamodb:PutItem",
+                "dynamodb:UpdateItem",
+                "dynamodb:GetItem",
+                "dynamodb:Query",
+                "dynamodb:Scan",
+                "dynamodb:DescribeTable",
+            ],
+            resources=["*"],
+        ))
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="DeploymentSupport",
+            actions=[
                 "sts:GetCallerIdentity",
-                "ssm:GetParameter", "ssm:GetParameters",
+                "ssm:GetParameter",
+                "ssm:GetParameters",
                 "ecr:GetAuthorizationToken",
             ],
             resources=["*"],
