@@ -8,8 +8,8 @@ Amazon API Gateway verifies Cognito JWTs. Lambda handlers enforce action-level a
 
 | Cognito group | Server-side permissions |
 |---|---|
-| `forge-internal` | ArchitectIQ internal access |
-| `forge-customer` | ArchitectIQ customer access |
+| `forge-internal` | ArchitectIQ internal access, including the admin request list that shows every user's requests. Assign only to trusted operators. |
+| `forge-customer` | ArchitectIQ customer access. Members see only their own requests. |
 | `forge-pace-admin` | Create policies and run or manage PACE evaluations |
 | `forge-pace-reviewer` | Read review records, adjudicate findings, add notes, send back, override, approve, and export audit evidence |
 

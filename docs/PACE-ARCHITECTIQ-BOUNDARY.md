@@ -28,7 +28,7 @@ flowchart TB
 
   subgraph IQ["ARCHITECTIQ - CUSTOMER-FACING - answers: does this WORKLOAD fit?"]
     direction TB
-    A0["Customer at /architect<br/>Cognito group: forge-internal"]:::human
+    A0["Customer at /architect<br/>Cognito group: forge-customer"]:::human
     A1["5. Describe workload<br/>NO AI"]:::iq
     A2["6. AI: Bedrock Agent + RAG<br/>architecture, compliance,<br/>diagram, cost"]:::iq
     A3["7. Post-checks<br/>NO AI - approved list,<br/>grounding, cost parse"]:::iq
@@ -57,7 +57,7 @@ The only arrow crossing a border is the S3 write and the retrieval that follows 
 | **Question answered** | Is this AWS *service* usable under our frameworks? | Does this customer *workload* fit within approved services? |
 | **Audience** | Internal architects | Customers |
 | **UI** | `/evaluate/*` - React 19, Vite, Tailwind | `/architect/*` - React, Vite |
-| **Auth group** | `forge-pace-admin` (runner) / `forge-pace-reviewer` (adjudication and approval) | `forge-internal` |
+| **Auth group** | `forge-pace-admin` (runner) / `forge-pace-reviewer` (adjudication and approval) | `forge-customer` (customers) / `forge-internal` (internal architects) |
 | **Lambda runtime** | TypeScript, Node 22 | Python 3.12 |
 | **AI pattern** | Bedrock **Converse API**, direct invoke, full policy text in-request | Bedrock **Agent + RAG**, retrieval from the knowledge base |
 | **Output gate** | **Zod schema** - rejects uncited or malformed findings | **Code post-checks** - approved-services cross-check, grounding score, cost parser |

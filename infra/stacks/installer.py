@@ -163,12 +163,12 @@ class InstallerStack(cdk.Stack):
         ))
         # Fetch the source asset from the bootstrap bucket.
         source_asset.grant_read(build_role)
-        # Post-build UI sync and invalidation use FORGE-scoped resources.
-        # The bucket names are CDK-generated from the FORGE stack names, so
-        # the arn:aws:s3:::forge* pattern covers only this application's
-        # buckets in the account. The distribution ID is unknown until
-        # deployment, so invalidation is limited to CloudFront distribution
-        # ARNs rather than every resource type.
+        # Post-build UI sync and invalidation. S3 ARNs carry no account ID,
+        # so the forge* name pattern alone would match any account's bucket
+        # with that prefix. The s3:ResourceAccount condition restricts the
+        # statement to buckets owned by this account. The CloudFront
+        # distribution ID is unknown until deployment, so invalidation is
+        # limited to this account's distributions.
         build_role.add_to_policy(iam.PolicyStatement(
             sid="FrontendAssetSync",
             actions=[
@@ -185,6 +185,9 @@ class InstallerStack(cdk.Stack):
                 f"arn:{self.partition}:s3:::forge*",
                 f"arn:{self.partition}:s3:::forge*/*",
             ],
+            conditions={
+                "StringEquals": {"s3:ResourceAccount": self.account},
+            },
         ))
         build_role.add_to_policy(iam.PolicyStatement(
             sid="FrontendInvalidation",
