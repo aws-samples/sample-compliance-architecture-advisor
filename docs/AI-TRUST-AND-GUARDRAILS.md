@@ -181,7 +181,7 @@ estimate.
 | Bedrock does not train on inputs | No customer compliance posture leaks into a shared model |
 | Temperature 0.3 on every generation | The same service does not get a different verdict each run |
 | Nothing unvalidated is persisted | Schema failure, truncation, or a guardrail block surfaces as a visible failure, never a quiet wrong answer |
-| Every claim carries a citation | A human audits the AI in minutes instead of re-deriving the work |
+| Every claim carries a citation | A human can audit the AI output instead of re-deriving the work |
 | Full audit trail | Who evaluated what, against which policy docs, when |
 | Deployment pattern | Cognito-only deployment into the adopter's AWS account |
 
@@ -224,7 +224,7 @@ Credibility with this audience comes from naming the gaps before they do.
 - **The AI never supplies the ground truth.** Humans upload the frameworks. The model maps
   a service to controls that already exist, and cites them.
 - **Citation is a schema requirement, not a request.** An uncited finding fails validation
-  and is not persisted. That is the single strongest anti-hallucination control here.
+  and is not persisted. That is one of the main anti-hallucination controls here.
 - **Prose instructions are backed by code.** "Only recommend approved services" is an
   instruction to the model **and** a programmatic cross-check on its output, because
   instructions alone are not a control.

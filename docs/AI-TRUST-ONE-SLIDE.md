@@ -24,13 +24,13 @@ flowchart LR
 - **The AI never supplies the truth, only the mapping.** Humans upload the frameworks. The
   model's job is to connect a service to controls that already exist, and to cite them.
 - **Citation is enforced by schema, not by politeness.** An uncited finding fails validation
-  and is never saved. This is the strongest anti-hallucination control we have.
+  and is never saved. This is one of the main anti-hallucination controls.
 - **Prompts are backed by code.** "Only recommend approved services" is an instruction *and*
   a programmatic check on the output. Instructions alone are not a control.
 - **Failures are loud.** Bad schema, truncated output, or a blocked prompt surfaces as a
   failed run. The system prefers no answer to a confident wrong one.
 - **Everything is attributable.** Each assessment carries the architect's name, the date,
-  and the policy documents used. Auditable in minutes.
+  and the policy documents used. Auditable by a human reviewer.
 - **We recommend; a human authorizes.** No template is deployed by FORGE.
 
 ## Where we are honest
