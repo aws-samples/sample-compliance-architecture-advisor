@@ -278,6 +278,11 @@ class KnowledgeBaseStack(cdk.Stack):
             }]),
         )
 
+        # Least privilege: list the specific data-plane actions Bedrock
+        # Knowledge Bases need instead of aoss:*. The agent role is not a
+        # principal: it reaches the vector store only through Bedrock
+        # Retrieve, which runs as the KB role. The CloudFormation execution
+        # role keeps index management only.
         data_access_policy = aoss.CfnAccessPolicy(
             self, "KbAccessPolicy",
             name="forge-kb-access",
@@ -287,17 +292,27 @@ class KnowledgeBaseStack(cdk.Stack):
                     {
                         "ResourceType": "index",
                         "Resource": [f"index/{collection_name}/*"],
-                        "Permission": ["aoss:*"],
+                        "Permission": [
+                            "aoss:CreateIndex",
+                            "aoss:DescribeIndex",
+                            "aoss:UpdateIndex",
+                            "aoss:DeleteIndex",
+                            "aoss:ReadDocument",
+                            "aoss:WriteDocument",
+                        ],
                     },
                     {
                         "ResourceType": "collection",
                         "Resource": [f"collection/{collection_name}"],
-                        "Permission": ["aoss:*"],
+                        "Permission": [
+                            "aoss:DescribeCollectionItems",
+                            "aoss:CreateCollectionItems",
+                            "aoss:UpdateCollectionItems",
+                        ],
                     },
                 ],
                 "Principal": [
                     self.kb_role.role_arn,
-                    agent_role.role_arn,
                     cfn_exec_role_arn,
                 ],
             }]),
