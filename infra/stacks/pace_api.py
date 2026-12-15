@@ -8,6 +8,7 @@ from aws_cdk import (
 )
 from constructs import Construct
 from .constructs.http_api_hardening import harden_http_api
+from .constructs.key_grants import grant_data_key
 from .constructs.pace_compute import PaceComputeConstruct
 
 
@@ -69,6 +70,7 @@ class PaceApiStack(cdk.Stack):
             lambda_vpc_config=lambda_vpc_config,
         )
         self.functions = compute.functions
+        grant_data_key(self, shared_stack)
 
         allowed_origin = config.get("frontend", {}).get(
             "allowed_origin", "",
