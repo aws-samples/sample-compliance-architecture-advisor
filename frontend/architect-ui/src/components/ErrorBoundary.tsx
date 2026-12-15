@@ -41,7 +41,7 @@ export default class ErrorBoundary extends Component<Props, State> {
         <div style={{ maxWidth: 440, textAlign: 'center' }}>
           <h2 style={{ marginBottom: 8 }}>Something went wrong</h2>
           <p style={{ color: 'var(--muted)', marginBottom: 20 }}>
-            This view hit an unexpected error. Your session is still active —
+            This view hit an unexpected error. Your session is still active , 
             try again, or go back to start a new request.
           </p>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>

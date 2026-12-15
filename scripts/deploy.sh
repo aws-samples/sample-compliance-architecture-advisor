@@ -62,17 +62,15 @@ echo "==> [3/4] Reading CFN outputs for frontend env vars"
 USER_POOL_ID=$(cfn_output ForgeShared UserPoolId)
 APP_CLIENT_ID=$(cfn_output ForgeShared AppClientId)
 DISTRIBUTION_URL=$(cfn_output ForgeFrontend DistributionUrl)
-# HostedUiUrl only exists for the identity-center provider; empty otherwise.
-HOSTED_UI_URL=$(cfn_output ForgeShared HostedUiUrl)
-# Auth provider is read straight from the deployment config so the SPA
-# renders the right sign-in (password form vs. SSO redirect button).
+# Auth provider is read straight from the deployment config (cognito is
+# the only supported value).
 # The path crosses into python as an argv element, never interpolated into
 # the source string — so no config name can be evaluated as Python.
 AUTH_PROVIDER=$(
   python3 -c 'import sys, yaml
 cfg = yaml.safe_load(open(sys.argv[1])) or {}
-print((cfg.get("auth") or {}).get("provider", "ldap"))' "$DEPLOY_CONFIG" \
-  2>/dev/null || echo ldap
+print((cfg.get("auth") or {}).get("provider", "cognito"))' "$DEPLOY_CONFIG" \
+  2>/dev/null || echo cognito
 )
 
 if [[ -z "$USER_POOL_ID" || "$USER_POOL_ID" == "None" ]]; then
@@ -84,7 +82,6 @@ echo "    UserPoolId:  $USER_POOL_ID"
 echo "    AppClientId: $APP_CLIENT_ID"
 echo "    Distribution: $DISTRIBUTION_URL"
 echo "    AuthProvider: $AUTH_PROVIDER"
-echo "    HostedUiUrl:  ${HOSTED_UI_URL:-(none)}"
 
 echo "==> [3.5/4] Building frontends (vite)"
 for ui in pace-ui architect-ui; do

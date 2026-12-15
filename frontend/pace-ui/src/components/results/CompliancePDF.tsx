@@ -236,7 +236,7 @@ export const CompliancePDF: React.FC<CompliancePDFProps> = ({
         </Text>
         <Text
           style={styles.footer}
-          render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`}
+          render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages} | AI-generated, review before use`}
           fixed
         />
       </Page>
@@ -319,7 +319,7 @@ export const CompliancePDF: React.FC<CompliancePDFProps> = ({
 
         <Text
           style={styles.footer}
-          render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`}
+          render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages} | AI-generated, review before use`}
           fixed
         />
       </Page>
@@ -374,7 +374,7 @@ export const CompliancePDF: React.FC<CompliancePDFProps> = ({
 
           <Text
             style={styles.footer}
-            render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`}
+            render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages} | AI-generated, review before use`}
             fixed
           />
         </Page>
@@ -421,7 +421,7 @@ export const CompliancePDF: React.FC<CompliancePDFProps> = ({
 
         <Text
           style={styles.footer}
-          render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`}
+          render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages} | AI-generated, review before use`}
           fixed
         />
       </Page>
@@ -429,6 +429,7 @@ export const CompliancePDF: React.FC<CompliancePDFProps> = ({
       {/* Remediation Plan Page */}
       <Page size="A4" style={styles.page} wrap>
         <Text style={styles.header}>Remediation Plan</Text>
+        <Text style={styles.policyCitation}>AI-generated, not reviewed. Review before use.</Text>
 
         {/* Group by priority */}
         {['immediate', 'short-term', 'long-term'].map((priority) => {
@@ -463,7 +464,7 @@ export const CompliancePDF: React.FC<CompliancePDFProps> = ({
 
         <Text
           style={styles.footer}
-          render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`}
+          render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages} | AI-generated, review before use`}
           fixed
         />
       </Page>

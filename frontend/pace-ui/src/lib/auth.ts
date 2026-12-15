@@ -16,7 +16,7 @@ import {
   AccessDeniedError,
   resolveApiBaseUrl,
 } from '@shared/auth';
-import { getRuntimeConfig, getCachedConfig } from '@shared/runtime-config';
+import { getRuntimeConfig } from '@shared/runtime-config';
 import type { AuthUser, AuthConfig } from '@shared/auth';
 
 export type { AuthUser };
@@ -52,20 +52,15 @@ export function getApiBaseUrl(): string {
 }
 
 function buildConfig(): AuthConfig {
-  const rc = getCachedConfig();
   return {
     apiUrl: getApiBaseUrl(),
-    provider: rc?.authProvider ?? import.meta.env.VITE_AUTH_PROVIDER ?? 'cognito',
+    provider: 'cognito',
     requiredGroup: REQUIRED_GROUPS,
     storageKey: 'forge_auth',
-    hostedUiUrl: rc?.hostedUiUrl ?? import.meta.env.VITE_HOSTED_UI_URL ?? '',
-    userPoolClientId: rc?.userPoolClientId ?? import.meta.env.VITE_USER_POOL_CLIENT_ID ?? '',
-    callbackPath: joinBasePath(import.meta.env.BASE_URL, 'auth/callback'),
   };
 }
 
-export const AUTH_PROVIDER: string =
-  import.meta.env.VITE_AUTH_PROVIDER ?? 'cognito';
+export const AUTH_PROVIDER = 'cognito' as const;
 
 let _client = createAuthClient(buildConfig());
 
@@ -79,6 +74,3 @@ export const signOut: typeof _client.signOut = (...args) => _client.signOut(...a
 export const getCurrentUser: typeof _client.getCurrentUser = (...args) => _client.getCurrentUser(...args);
 export const getIdToken: typeof _client.getIdToken = () => _client.getIdToken();
 export const isTokenExpired: typeof _client.isTokenExpired = () => _client.isTokenExpired();
-export const isSsoProvider: typeof _client.isSsoProvider = () => _client.isSsoProvider();
-export const beginSsoLogin: typeof _client.beginSsoLogin = () => _client.beginSsoLogin();
-export const completeSsoCallback: typeof _client.completeSsoCallback = () => _client.completeSsoCallback();

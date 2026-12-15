@@ -1,0 +1,106 @@
+# FORGE Deployment Configuration - sandbox with data protection enabled
+#
+# Same as sandbox.yaml, plus the data_protection block (see
+# infra/stacks/shared.py): DynamoDB point-in-time recovery, S3 versioning,
+# S3 server access logs, CloudFront access logs and a customer-managed KMS
+# key with rotation. Stateful resources still use DESTROY on teardown
+# because Environment stays "sandbox"; set `retain_data: true` below or
+# Environment: production to keep data after a stack delete.
+#
+# Deploy with:
+#   cdk deploy --all --context config=sandbox-hardened
+#
+# Not covered by this file: API Gateway access logs, Cognito MFA and
+# advanced security, a custom bootstrap execution policy for the installer,
+# and enforce mode for Bedrock Guardrails. Review those before production
+# use.
+#
+# The installer (ForgeInstaller) deploys sandbox.yaml by default; pass
+# ForgeConfig=sandbox-hardened to use this one. Like sandbox.yaml, it is
+# tuned for a hands-on evaluation account: no Active Directory, no
+# VPC, no paid vector store, clean teardown. A customer launches the
+# installer and gets a working, empty FORGE they can explore; sample data
+# is opt-in (scripts/forge-seed.sh, or the installer's SeedSampleData
+# parameter).
+#
+# Deploy directly (outside the installer) with:
+#   cdk deploy --all --context config=sandbox
+
+partition: aws
+region: us-east-1
+account: ""  # empty -> CDK_DEFAULT_ACCOUNT (the launching account)
+
+features:
+  cloudfront: true
+  bedrock: true
+  # Guardrail resource on, in monitor mode (detect and report only). Set
+  # bedrock.guardrail_mode: "enforce" to block and anonymize.
+  bedrock_guardrails: true
+  # No AD Connector — the cognito auth provider needs no directory.
+  directory_service: false
+  # OFF by default: OpenSearch Serverless carries a ~$175/mo 2-OCU floor,
+  # which a throwaway sandbox should not incur. ArchitectIQ still deploys
+  # and runs; its recommendations are simply ungrounded (no RAG) until a
+  # KB exists. Flip to true (and redeploy) to stand up the full RAG
+  # pipeline and pay the floor.
+  knowledge_base: false
+
+bedrock:
+  model_id: "us.anthropic.claude-sonnet-4-6"
+  embeddings_model_id: "amazon.titan-embed-text-v2:0"
+  guardrail_id: ""
+  guardrail_version: "DRAFT"
+  grounding_threshold: 0.7
+  relevance_threshold: 0.6
+
+auth:
+  # Plain Cognito user pool with admin-created users — no LDAP, no VPC,
+  # no AD Connector. After deploy, create yourself a user and assign
+  # groups (see docs/AUTH.md § "cognito provider"), or set
+  # email_group_map below to auto-assign on first login.
+  provider: "cognito"
+  # Optional email -> cognito-group seed map, applied on first login.
+  #   email_group_map: "you@example.com:forge-internal,you@example.com:forge-pace-admin"
+  email_group_map: ""
+
+pricing:
+  source: static
+  payer_role_arn: ""
+
+frontend:
+  serve_method: cloudfront
+  # Empty means no CORS policy is emitted by either API, so browsers can
+  # only make same-origin calls (which is how the CloudFront paths work).
+  # Set this to the CloudFront DistributionUrl (no trailing slash) to allow
+  # that one origin cross-origin.
+  allowed_origin: ""
+
+# Optional. Lambda log groups expire after this many days (allowed: 1, 7,
+# 14, 30, 60, 90, 180, 365). Defaults to 30 when omitted.
+logging:
+  lambda_log_retention_days: 30
+
+data_protection:
+  enabled: true
+  cmk: true
+
+waf:
+  enabled: true
+  allowed_cidrs: []
+  rate_limit: 2000
+
+monitoring:
+  sns_topic_arn: ""
+  thresholds:
+    lambda_errors: 5
+    lambda_duration_p99_ms: 10000
+    api_5xx: 10
+    ddb_throttles: 10
+
+tags:
+  # Environment != production -> stateful resources DESTROY on teardown
+  # (infra/stacks/shared.py is_prod_config), so `cdk destroy` / stack
+  # deletion leaves nothing behind. Exactly what a sandbox wants.
+  Environment: sandbox
+  Project: Forge
+  Partition: sandbox-hardened

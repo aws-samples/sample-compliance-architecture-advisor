@@ -157,8 +157,9 @@ the AWS Services in Scope listing:
   CA, is inside the FedRAMP High boundary.
 - **AWS Directory Service** — confirm which directory types are
   offered in GovCloud and their individual FedRAMP status. AD
-  Connector and Managed Microsoft AD are authorized separately, and
-  FORGE's LDAP path depends on AD Connector specifically.
+  Connector and Managed Microsoft AD are authorized separately. The
+  sample's own sign-in uses Amazon Cognito and does not use a
+  directory service.
 
 Until that confirmation is recorded, CUI or higher deployments must
 not depend on these services. See [[fedramp-high]] and

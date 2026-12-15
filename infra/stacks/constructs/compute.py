@@ -8,8 +8,7 @@ from constructs import Construct
 # Pinned physical Lambda names (#105). Only the two functions that are the
 # target of a lambda:InvokeFunction call need them, so their ARNs can be
 # built as strings inside lambda_role's policy without creating a
-# CloudFormation dependency cycle. Mirrors Forge-Pace-* (pace_compute.py)
-# and Forge-AuthLdap (auth.py).
+# CloudFormation dependency cycle. Mirrors Forge-Pace-* (pace_compute.py).
 PROCESS_FN_NAME = "Forge-Architect-ProcessWorkload"
 CFN_FN_NAME = "Forge-Architect-GenerateCfn"
 
@@ -284,7 +283,7 @@ class ComputeConstruct(Construct):
             # referencing process_fn/cfn_fn attributes from lambda_role's
             # policy creates a CloudFormation dependency cycle (cfn_fn
             # *uses* lambda_role). Same pattern as Forge-Pace-* in
-            # pace_compute.py and Forge-AuthLdap in auth.py.
+            # pace_compute.py.
             function_name=PROCESS_FN_NAME,
             runtime=_lambda.Runtime.PYTHON_3_12,
             handler="index.handler",

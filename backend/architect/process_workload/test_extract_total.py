@@ -1,6 +1,6 @@
 """Tests for _extract_total — the monthly/annual cost total parser.
 
-Regression coverage for the bug where a per-unit rate ("$0.192/hr") was
+Regression coverage for the bug where a per-unit rate ("$0.100/hr") was
 stored as the monthly total because the old regex anchored on the
 "Monthly Cost" section *header* and grabbed the first "$" after it.
 """
@@ -41,50 +41,50 @@ index = _load_index()
 _extract_total = index._extract_total
 
 
-# Trimmed from the real NexisGov cost estimate. Reproduces the exact shapes
+# A fictional cost estimate (Example Corp). Reproduces the exact shapes
 # the model emits: a hourly unit rate, a table with an "Est. Monthly Cost"
 # column, a "**TOTAL (excl. UNVERIFIED items)**" row, and an annual table
 # with discounted variants.
-NEXISGOV = """\
+SAMPLE_ESTIMATE = """\
 ### Assumptions
-- EC2: 4x m6i.large app servers (~$0.192/hr commercial on-demand) running 24/7
+- EC2: 4x example-size app servers (~$0.100/hr commercial on-demand) running 24/7
 
 ### Monthly Cost Breakdown
 
 | Service | Usage Assumption | Unit Cost | Est. Monthly Cost |
 |---|---|---|---|
-| **EC2 App Tier** | 4x m6i.large | ~$0.192/hr | ~$561 |
-| **Aurora MySQL** | db.r6g.large | ~$0.48/hr | ~$350 |
-| **TOTAL (excl. UNVERIFIED items)** | | | **~$9,528/month** |
+| **EC2 App Tier** | 4x example-size | ~$0.100/hr | ~$500 |
+| **Aurora MySQL** | example DB class | ~$0.50/hr | ~$300 |
+| **TOTAL (excl. UNVERIFIED items)** | | | **~$10,000/month** |
 
 ### Annual Cost
 
 | Scenario | Annual Cost |
 |---|---|
-| On-Demand (no discounts active) | **~$114,336/year** |
-| With 1-year EC2 Compute Savings Plan | **~$111,000/year (est.)** |
-| Combined Savings Plan + Aurora RI | **~$108,000/year (est.)** |
+| On-Demand (no discounts active) | **~$120,000/year** |
+| With 1-year EC2 Compute Savings Plan | **~$117,000/year (est.)** |
+| Combined Savings Plan + Aurora RI | **~$114,000/year (est.)** |
 """
 
 
 class ExtractTotalTest(unittest.TestCase):
     def test_monthly_total_not_hourly_rate(self):
-        # The bug: this returned "$0.192" (the EC2 /hr rate). It must be the
+        # The bug: this returned "$0.100" (the EC2 /hr rate). It must be the
         # /month total instead.
-        self.assertEqual(_extract_total(NEXISGOV, "monthly"), "$9,528")
+        self.assertEqual(_extract_total(SAMPLE_ESTIMATE, "monthly"), "$10,000")
 
     def test_annual_total_prefers_undiscounted_headline(self):
         # Among the /year figures, the largest (undiscounted) is the headline.
-        self.assertEqual(_extract_total(NEXISGOV, "annual"), "$114,336")
+        self.assertEqual(_extract_total(SAMPLE_ESTIMATE, "annual"), "$120,000")
 
     def test_hourly_rate_alone_is_not_a_total(self):
         self.assertEqual(
-            _extract_total("EC2 costs ~$0.192/hr on-demand.", "monthly"), ""
+            _extract_total("EC2 costs ~$0.100/hr on-demand.", "monthly"), ""
         )
 
     def test_line_item_without_period_unit_is_not_a_total(self):
-        # A bare "~$561" column value has no /month suffix, so it's skipped.
-        self.assertEqual(_extract_total("| EC2 | ~$561 |", "monthly"), "")
+        # A bare "~$500" column value has no /month suffix, so it's skipped.
+        self.assertEqual(_extract_total("| EC2 | ~$500 |", "monthly"), "")
 
     def test_prefers_total_row_over_larger_non_total(self):
         text = (
@@ -113,7 +113,7 @@ class ExtractTotalTest(unittest.TestCase):
         self.assertEqual(_extract_total("No dollar figures here.", "annual"), "")
 
     def test_unknown_period_returns_empty(self):
-        self.assertEqual(_extract_total(NEXISGOV, "weekly"), "")
+        self.assertEqual(_extract_total(SAMPLE_ESTIMATE, "weekly"), "")
 
 
 if __name__ == "__main__":

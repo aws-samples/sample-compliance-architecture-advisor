@@ -284,7 +284,7 @@ test('empty sections render a placeholder instead of collapsing', () => {
   const markdown = renderMarkdown(opts());
   assert.match(markdown, /## Strengths\n_\(none recorded\)_/);
   assert.match(markdown, /## Gaps & Required Controls\n_\(none recorded\)_/);
-  assert.match(markdown, /## Remediation Steps\n_\(none recorded\)_/);
+  assert.match(markdown, /## Remediation Steps\n> \*\*AI-generated, not reviewed\.\*\*[^\n]*\n\n_\(none recorded\)_/);
 });
 
 test('gaps and strengths render with their citations', () => {

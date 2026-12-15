@@ -25,7 +25,7 @@ async function authFetch(url: string, opts: RequestInit = {}): Promise<Response>
   }
   if (res.status === 401) {
     signOut()
-    // Reload within the SPA base path — the app renders its Login
+    // Reload within the SPA base path, the app renders its Login
     // component when no session is present. `/login` doesn't exist
     // as an S3 key or a route. Out-of-router redirect, so the prefix
     // is derived from Vite's `base` (BASE_URL), never hardcoded (#107).

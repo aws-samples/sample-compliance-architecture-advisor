@@ -1,10 +1,8 @@
 /**
  * Tests for the verdict -> style mapping (pure, node env — no jsdom).
  *
- * The headline guard: an ABSENT/unknown verdict must fall back to `approved`,
- * NOT `not_approved`. A missing per-framework matrix key means that framework
- * has no OPEN findings (all excluded) — `approved` under the canonical rule —
- * and must never render as the most alarming "Not Approved" (Req 8.3).
+ * An ABSENT/unknown verdict renders a neutral "Unknown" and never "Approved"
+ * (PCSR F32).
  */
 
 import { describe, it, expect } from 'vitest';
@@ -17,12 +15,19 @@ describe('verdictStyle', () => {
     expect(verdictStyle('not_approved').label).toBe('Not Approved');
   });
 
-  it('falls back to Approved (not Not Approved) for an absent verdict', () => {
-    // A missing matrix key (all findings excluded) must read as Approved.
-    expect(verdictStyle(undefined as never).label).toBe('Approved');
+  it('renders Unknown (neutral) for an absent verdict', () => {
+    const style = verdictStyle(undefined as never);
+    expect(style.label).toBe('Unknown');
+    expect(style.chip).not.toMatch(/emerald|red|amber/);
   });
 
-  it('falls back to Approved for an unknown verdict string', () => {
-    expect(verdictStyle('garbage' as never).label).toBe('Approved');
+  it('renders Unknown for an unknown verdict string', () => {
+    expect(verdictStyle('garbage' as never).label).toBe('Unknown');
+    expect(verdictStyle('constructor' as never).label).toBe('Unknown');
+    expect(verdictStyle(null as never).label).toBe('Unknown');
+  });
+
+  it('keeps Approved only for the value approved', () => {
+    expect(verdictStyle('approved').label).toBe('Approved');
   });
 });

@@ -27,7 +27,7 @@ function fakeJwt(groups: string[]): string {
 function paceClient() {
   return createAuthClient({
     apiUrl: '',
-    provider: 'ldap',
+    provider: 'cognito',
     requiredGroup: PACE_GROUPS,
     storageKey: KEY,
   })
@@ -37,7 +37,7 @@ function architectClient() {
   // How ArchitectIQ configures itself: null gate = any authenticated user.
   return createAuthClient({
     apiUrl: '',
-    provider: 'ldap',
+    provider: 'cognito',
     requiredGroup: null,
     storageKey: KEY,
   })

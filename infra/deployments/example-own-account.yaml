@@ -50,8 +50,8 @@ pricing:
 frontend:
   serve_method: cloudfront
   # Fill in after the first deploy with the printed DistributionUrl,
-  # then redeploy to pin cross-origin browser access. Empty allows only the
-  # built-in localhost development origin; same-origin CloudFront calls work.
+  # then redeploy to allow that one origin cross-origin. Empty means no CORS
+  # policy is emitted by either API; same-origin CloudFront calls still work.
   allowed_origin: ""
 
 waf:

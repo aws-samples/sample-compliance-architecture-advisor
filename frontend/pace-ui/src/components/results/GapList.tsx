@@ -53,6 +53,7 @@ function RemediationBlock({
 
       {open && (
         <div className="mt-2">
+          <p className="text-xs text-amber-300 mb-1">AI-generated, not reviewed. Review before use.</p>
           <p className="text-sm text-white/80 mb-2">{remediation.summary}</p>
           {remediation.code && (
             <div className="relative">

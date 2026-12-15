@@ -3,6 +3,7 @@ import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Logger } from '@aws-lambda-powertools/logger';
 import { FAST_CLIENT_CONFIG } from './aws-client-config.js';
+import { buildPolicyKey } from './policy-key.js';
 
 const logger = new Logger({ serviceName: 's3-presigner' });
 
@@ -39,9 +40,8 @@ export async function generatePresignedUploadUrl(
   // Never interpolate a caller-supplied filename into an object key. The
   // server chooses a UUID and a MIME-derived extension; the JWT subject is
   // clamped to a single safe path segment.
-  const safeUserId = userId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 128);
   const extension = contentType === 'text/markdown' ? 'md' : 'txt';
-  const s3Key = `policies/user-uploaded/${safeUserId}/${randomUUID()}.${extension}`;
+  const s3Key = buildPolicyKey(userId, randomUUID(), extension);
 
   logger.info('Generating presigned URL', { userId, filename, s3Key, contentType });
 

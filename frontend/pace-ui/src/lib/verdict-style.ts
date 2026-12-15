@@ -27,13 +27,18 @@ const STYLES: Record<Verdict, VerdictStyle> = {
   },
 };
 
-export function verdictStyle(verdict: Verdict): VerdictStyle {
-  // An ABSENT/unknown verdict must NOT default to the most alarming label.
-  // A missing per-framework key means that framework has no OPEN findings
-  // (all excluded or none) — which is `approved` under the canonical rule
-  // (empty finding set -> approved). Defaulting to `not_approved` here made a
-  // fully-excluded framework render "Not Approved" in the review matrix
-  // (Req 8.3). Fall back to `approved` so a missing key can never masquerade
-  // as a hard fail.
-  return STYLES[verdict] ?? STYLES.approved;
+const UNKNOWN: VerdictStyle = {
+  label: 'Unknown',
+  chip: 'text-slate-300 bg-slate-400/10 border-slate-400/30',
+};
+
+export function verdictStyle(verdict: Verdict | null | undefined): VerdictStyle {
+  // Only a recognised verdict value gets a verdict label. A missing or
+  // unrecognised value renders a neutral "Unknown" so it can never read as
+  // "Approved" (or as a hard fail). Own-property check avoids prototype keys
+  // such as "constructor".
+  if (typeof verdict === 'string' && Object.prototype.hasOwnProperty.call(STYLES, verdict)) {
+    return STYLES[verdict];
+  }
+  return UNKNOWN;
 }

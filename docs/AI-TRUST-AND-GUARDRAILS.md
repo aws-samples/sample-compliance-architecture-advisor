@@ -35,7 +35,7 @@ flowchart TB
 
   S4["STEP 4: Validate, publish, record<br/>DETERMINISTIC, no AI<br/>Schema-checked result to DynamoDB,<br/>assessment to S3, KB re-ingest"]:::det
   R4["Risk: unreviewed AI output becomes<br/>the ground truth that later<br/>customer answers cite."]:::risk
-  G4["Guardrails: every published assessment carries<br/>provenance, evaluated_by and evaluated_date.<br/>Audit entry names the policy docs used.<br/>Idempotency guards block conflicting versions."]:::guard
+  G4["Guardrails: publication happens only after a distinct<br/>reviewer approves. Every published assessment carries<br/>provenance and an audit trail.<br/>Idempotency guards block conflicting versions."]:::guard
 
   S5["STEP 5: ArchitectIQ recommendation<br/>AI: Bedrock Agent + RAG<br/>Retrieves frameworks, approved services,<br/>PACE assessments, pricing"]:::ai
   R5["Risk: recommends an unapproved service,<br/>invents pricing, cites a control that<br/>does not exist, follows instructions<br/>hidden in customer input."]:::risk
@@ -121,8 +121,13 @@ The highest-stakes AI step: it produces the compliance verdicts.
 
 ### Step 4: Validate, publish, record (no AI)
 
-Deterministic code writes the schema-checked result to DynamoDB, renders a markdown
-assessment to S3, and triggers knowledge-base re-ingestion.
+Deterministic code writes the schema-checked result to DynamoDB. Publication to the
+knowledge base is gated by human review: a reviewer in the `forge-pace-reviewer` group must
+adjudicate every finding, resolve follow-up flags, and approve the evaluation, and the
+approver cannot be the person who ran it. Only after approval does the PACE approval worker
+generate remediation for confirmed open findings, render the adjudicated markdown
+assessment to S3, and trigger knowledge-base re-ingestion. If remediation fails, nothing is
+published. See `backend/pace/src/lib/approval.ts`.
 
 - Every published assessment carries provenance in its header: service, frameworks,
   **who** evaluated it, and **when**. Any downstream customer answer traces to a named
@@ -160,8 +165,9 @@ estimate.
 - **How it goes wrong:** syntactically plausible but invalid YAML, a truncated template,
   or resources the reviewed architecture never called for.
 - **Controls:** truncation is rejected outright; output not starting with
-  `AWSTemplateFormatVersion` is rejected as not-a-template; the template is delivered as a
-  **download for human review** and FORGE never deploys it; each generation writes its own
+  `AWSTemplateFormatVersion` is rejected as not-a-template; the template must parse as JSON and is rejected when it
+  contains wildcard IAM permissions, public storage or databases, or unrestricted ingress;
+  the template is delivered as a **download for human review** and FORGE never deploys it; each generation writes its own
   S3 key so a retry cannot swap the bytes behind an already-issued link.
 
 ### Step 7: Human decision (no AI)
@@ -187,32 +193,31 @@ estimate.
 
 ---
 
-## What is not yet turned on (say this out loud)
+## What is not turned on in the sample
 
-Credibility with this audience comes from naming the gaps before they do.
-
-1. **The Bedrock Guardrail runs in monitor mode in the demo configuration**
-   (`guardrail_mode: "monitor"` in `infra/deployments/commercial.yaml`). It detects and
-   reports prompt attacks, PII, and harmful content but does not block or redact.
-   Enforcement is a one-line config flip plus a redeploy, staged deliberately so a first
-   deployment cannot block a legitimate evaluation.
+1. **The Bedrock Guardrail is off by default.** The shipped `sandbox` configuration sets
+   `features.bedrock_guardrails: false`, so no guardrail resource exists. When you set it to
+   `true`, the guardrail is created in monitor mode (`bedrock.guardrail_mode: "monitor"` is
+   the default). Monitor mode detects and reports prompt attacks, PII, and harmful content
+   but does not block or redact. Setting `bedrock.guardrail_mode: "enforce"` and redeploying
+   switches the filters to block or anonymize.
 2. **Contextual grounding enforcement is only active in enforce mode.** Bedrock's grounding
    filter can only act by blocking, so in monitor mode it is intentionally not attached.
-   Today's grounding defense is prompt-level plus the programmatic approved-services
-   cross-check, not a numeric grounding threshold.
+   Without enforce mode, the grounding defense is prompt-level plus the programmatic
+   approved-services cross-check, not a numeric grounding threshold.
 3. **The unapproved-service flag and the grounding score are computed, stored, and returned
    by the API but not yet rendered in the UI.** The machine check runs and lands in the
-   record; it does not yet raise a visible banner for the customer. Highest-value small fix.
-4. **There is no human review gate between a PACE evaluation and knowledge-base
-   publication.** A completed AI evaluation becomes retrieval ground truth for customer
-   recommendations automatically. An approve-before-publish step is the top production
-   hardening item.
+   record; it does not yet raise a visible banner for the customer.
+4. **Reviewer notification and assignment are not implemented.** Any member of the
+   `forge-pace-reviewer` group can adjudicate any evaluation.
 5. **Two verdict rules coexist.** The on-screen verdict uses the mitigatable-versus-hard-stop
    ladder; the published knowledge-base document derives status from gap severity. They can
-   disagree, and should be unified on the ladder.
-6. **No continuous accuracy harness.** There is strong unit and regression coverage for the
+   disagree.
+6. **No continuous accuracy harness.** There is unit and regression coverage for the
    guardrail plumbing, but no labeled golden set scoring hallucination rate per release.
-   That is what makes control quality measurable over time rather than asserted.
+
+This repository is sample code for evaluation. It is not for production use without your own
+security review, testing, and hardening.
 
 ---
 
@@ -232,6 +237,6 @@ Credibility with this audience comes from naming the gaps before they do.
   surface as a failed run. The system prefers "no answer" to "a plausible wrong answer."
 - **Output is a recommendation with a paper trail, not an authorization.** Every assessment
   names the architect and date; every template is a reviewed download.
-- **Three fixes take this from demo-grade to production-grade:** flip guardrails to enforce,
-  surface the unapproved-service and grounding flags in the UI, and add an
-  approve-before-publish gate on PACE output.
+- **This is a sample for evaluation only.** Turning guardrails to enforce mode, surfacing
+  the unapproved-service and grounding flags in the UI, and adding your own accuracy testing
+  are examples of work an adopter would need before considering production use.

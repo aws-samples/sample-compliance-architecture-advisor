@@ -50,22 +50,16 @@ describe('isGroupAllowed — any-of entry gate (pure)', () => {
 });
 
 describe('AccessDeniedError — message lists every acceptable group', () => {
-  it('ldap: lists both PACE groups as any-of', () => {
-    const err = new AccessDeniedError('ldap', REQUIRED_GROUPS);
-    expect(err.name).toBe('AccessDeniedError');
-    expect(err.message).toContain(ADMIN);
-    expect(err.message).toContain(REVIEWER);
-    expect(err.message).toMatch(/one of/i);
-  });
-
-  it('cognito: lists both PACE groups', () => {
+  it('cognito: lists both PACE groups as any-of', () => {
     const err = new AccessDeniedError('cognito', REQUIRED_GROUPS);
+    expect(err.name).toBe('AccessDeniedError');
+    expect(err.message).toMatch(/one of/i);
     expect(err.message).toContain(ADMIN);
     expect(err.message).toContain(REVIEWER);
   });
 
   it('tolerates a single-string group (backward compatible)', () => {
-    const err = new AccessDeniedError('ldap', ADMIN);
+    const err = new AccessDeniedError('cognito', ADMIN);
     expect(err.message).toContain(ADMIN);
     expect(err.message).not.toMatch(/one of/i);
   });

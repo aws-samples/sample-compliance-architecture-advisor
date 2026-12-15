@@ -9,7 +9,7 @@ table = dynamodb.Table(os.environ["REQUESTS_TABLE"])
 ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "")
 
 # Groups that may read any request, not just their own.
-ADMIN_GROUPS = {"forge-internal", "forge-pace-admin"}
+ADMIN_GROUPS = {"forge-internal"}
 
 HEADERS = {
     "Content-Type": "application/json",

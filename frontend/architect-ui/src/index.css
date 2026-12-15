@@ -1,5 +1,5 @@
 /*
- * FORGE design tokens — shared with the landing page and PACE UI.
+ * FORGE design tokens, shared with the landing page and PACE UI.
  * navy   #0b1f3a  | navy-2 #11294d  | amber #f5b400
  * text   #e9eef7  | muted  #98a3b8  | line  rgba(255,255,255,0.08)
  *
@@ -37,7 +37,7 @@ body {
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
-/* Legacy ".header" class — superseded by AppHeader, but a few pages still
+/* Legacy ".header" class, superseded by AppHeader, but a few pages still
    render it. Make it transparent so it doesn't fight the gradient. */
 .header {
   background: transparent;
@@ -83,7 +83,7 @@ a:hover { text-decoration: underline; }
   font-weight: 600;
 }
 
-/* Darker-blue page header card — consistent with the PACE results screen. */
+/* Darker-blue page header card, consistent with the PACE results screen. */
 .page-header {
   background: var(--primary-2);
   border: 1px solid var(--card-border);

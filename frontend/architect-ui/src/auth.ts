@@ -10,8 +10,7 @@ export type { AuthUser };
 // --- #107: derive the deploy prefix instead of hardcoding '/architect/'. ---
 // Vite injects its `base` (vite.config.ts) as import.meta.env.BASE_URL, so
 // these stay correct if the app is ever mounted under a different prefix.
-// Same two roles that were fixed in pace-ui: the api-client redirect and the
-// callbackPath below.
+// Same role that was fixed in pace-ui: the api-client redirect.
 
 /** Normalize a base to a prefix carrying exactly one trailing slash. Pure. */
 export function baseRoot(base: string): string {
@@ -37,12 +36,9 @@ export const API_URL = resolveApiBaseUrl(import.meta.env.VITE_API_URL);
 
 const client = createAuthClient({
   apiUrl: API_URL,
-  provider: import.meta.env.VITE_AUTH_PROVIDER ?? 'ldap',
+  provider: 'cognito',
   requiredGroup: null,
   storageKey: 'forge_auth',
-  hostedUiUrl: import.meta.env.VITE_HOSTED_UI_URL ?? '',
-  userPoolClientId: import.meta.env.VITE_USER_POOL_CLIENT_ID ?? '',
-  callbackPath: joinBasePath(import.meta.env.BASE_URL, 'auth/callback'),
 });
 
 // Purge tokens left in localStorage by older builds (#32). Pre-#32

@@ -49,7 +49,10 @@ def _load(table, bedrock=None, s3=None, lambda_client=None):
 
 def _post_event(request_id="r1"):
     return {
-        "requestContext": {"http": {"method": "POST"}},
+        "requestContext": {
+            "http": {"method": "POST"},
+            "authorizer": {"jwt": {"claims": {"cognito:username": "owner-1"}}},
+        },
         "body": json.dumps({"requestId": request_id}),
     }
 
@@ -61,7 +64,7 @@ class TestDispatchCAS(unittest.TestCase):
     def test_fresh_row_claims_with_attribute_not_exists(self):
         """No cfnStarted yet -> CAS uses the absent-attribute leg (D8)."""
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {"status": "COMPLETED"}}
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", "status": "COMPLETED"}}
         lam = mock.MagicMock()
         mod = _load(table, lambda_client=lam)
         ctx = types.SimpleNamespace(function_name="fn")
@@ -80,7 +83,7 @@ class TestDispatchCAS(unittest.TestCase):
         table = mock.MagicMock()
         # stringly-typed legacy timestamp: the exact shape a naive isinstance
         # or numeric ConditionExpression would mishandle
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "status": "COMPLETED", "cfnStatus": "GENERATING", "cfnStarted": "12345",
         }}
         lam = mock.MagicMock()
@@ -97,7 +100,7 @@ class TestDispatchCAS(unittest.TestCase):
     def test_cas_loss_returns_202_and_no_invoke(self):
         """AC5/D9: the loser of the race never launches a generation."""
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "status": "COMPLETED", "cfnStatus": "GENERATING", "cfnStarted": "12345",
         }}
         table.update_item.side_effect = _cond_fail()
@@ -129,7 +132,7 @@ class TestDispatchCAS(unittest.TestCase):
         import decimal
         import time as _time
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "status": "COMPLETED", "cfnStatus": "GENERATING",
             "cfnStarted": decimal.Decimal(str(_time.time())),
         }}
@@ -148,7 +151,7 @@ class TestDispatchCAS(unittest.TestCase):
         import time as _time
         stale = decimal.Decimal(str(_time.time() - 400))
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "status": "COMPLETED", "cfnStatus": "GENERATING", "cfnStarted": stale,
         }}
         lam = mock.MagicMock()
@@ -169,7 +172,7 @@ class TestDispatchCAS(unittest.TestCase):
         import decimal
         import time as _time
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "status": "COMPLETED", "cfnStatus": "FAILED",
             "cfnStarted": decimal.Decimal(str(_time.time())),
         }}
@@ -208,7 +211,7 @@ class TestWorkerGuards(unittest.TestCase):
         """AC9: duplicate delivery on a terminal row -> zero Bedrock calls,
         zero status writes."""
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {"cfnStatus": "COMPLETED"}}
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", "cfnStatus": "COMPLETED"}}
         bedrock = mock.MagicMock()
         mod = _load(table, bedrock=bedrock)
         with self.assertLogs(level="INFO") as cap:
@@ -220,7 +223,7 @@ class TestWorkerGuards(unittest.TestCase):
 
     def test_entry_guard_failed_row_no_bedrock(self):
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {"cfnStatus": "FAILED"}}
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", "cfnStatus": "FAILED"}}
         bedrock = mock.MagicMock()
         mod = _load(table, bedrock=bedrock)
         mod._generate("r1")
@@ -230,7 +233,7 @@ class TestWorkerGuards(unittest.TestCase):
     def test_completed_write_is_conditional_on_generating(self):
         """L8b: the COMPLETED write carries cfnStatus = :generating."""
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "cfnStatus": "GENERATING",
             "architecture": "an architecture",
         }}
@@ -258,7 +261,7 @@ class TestWorkerGuards(unittest.TestCase):
         """L8b: FAILED write conditional; a rejected COMPLETED write cannot be
         resurrected by the FAILED path either."""
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "cfnStatus": "GENERATING", "architecture": "x",
         }}
         bedrock = mock.MagicMock()
@@ -275,7 +278,7 @@ class TestWorkerGuards(unittest.TestCase):
         """AC9: a late retry whose terminal write is rejected must swallow the
         ConditionalCheckFailedException, never resurrect."""
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "cfnStatus": "GENERATING", "architecture": "x",
         }}
         table.update_item.side_effect = _cond_fail()
@@ -298,7 +301,7 @@ class TestWorkerGuards(unittest.TestCase):
     def test_entry_guard_read_is_strongly_consistent(self):
         """The async worker must not miss a terminal winner's status."""
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {"cfnStatus": "COMPLETED"}}
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", "cfnStatus": "COMPLETED"}}
         mod = _load(table)
         mod._generate("r1")
         self.assertIs(table.get_item.call_args.kwargs.get("ConsistentRead"), True)
@@ -312,7 +315,7 @@ class TestFutureDatedFence(unittest.TestCase):
         from decimal import Decimal
         import time as _t
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "status": "COMPLETED", "cfnStatus": "GENERATING",
             "cfnStarted": Decimal(_t.time() + 3600),
         }}
@@ -333,7 +336,7 @@ class TestS3KeyScoping(unittest.TestCase):
 
     def _run_generate(self, terminal_write_rejected=False):
         table = mock.MagicMock()
-        table.get_item.return_value = {"Item": {
+        table.get_item.return_value = {"Item": {"requestedBy": "owner-1", 
             "cfnStatus": "GENERATING", "architecture": "x",
         }}
         if terminal_write_rejected:

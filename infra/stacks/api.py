@@ -14,6 +14,11 @@ from aws_cdk import (
 from constructs import Construct
 from .constructs.auth import AuthConstruct
 from .constructs.compute import ComputeConstruct
+from .constructs.http_api_hardening import (
+    DEFAULT_LOGIN_BURST_LIMIT,
+    DEFAULT_LOGIN_RATE_LIMIT,
+    harden_http_api,
+)
 from .constructs.monitoring import MonitoringConstruct
 
 
@@ -95,7 +100,6 @@ class ArchitectApiStack(cdk.Stack):
         user_pool = auth.user_pool
         app_client = auth.app_client
         auth_login_fn = auth.auth_login_fn
-        self.auth_ldap_fn = auth.auth_ldap_fn
 
         # Compute construct (DynamoDB table comes from SharedStack)
         compute = ComputeConstruct(
@@ -126,6 +130,7 @@ class ArchitectApiStack(cdk.Stack):
             self.api_url, api = self._create_public_api(
                 user_pool, app_client, allowed_origin,
                 auth_login_fn, submit_fn, get_fn, cfn_fn, list_fn,
+                config=config,
             )
 
         # Monitoring covers the Cognito login Lambda and workload handlers.
@@ -157,6 +162,7 @@ class ArchitectApiStack(cdk.Stack):
     def _create_public_api(
         self, user_pool, app_client, allowed_origin,
         auth_login_fn, submit_fn, get_fn, cfn_fn, list_fn,
+        config=None,
     ):
         """Public HTTP API (API Gateway v2) with JWT authorizer.
 
@@ -236,6 +242,20 @@ class ArchitectApiStack(cdk.Stack):
             methods=[apigw.HttpMethod.GET],
             integration=list_integ,
             authorizer=jwt_authorizer,
+        )
+
+        # F12: an HTTP API cannot take a regional WAF, and CloudFront needs the
+        # execute-api endpoint as its origin, so that endpoint is also
+        # reachable directly and bypasses the CloudFront WAF. Stage throttling
+        # (with a tighter limit on the unauthenticated /auth/login route) is
+        # the compensating control. Access logs cover the same stage.
+        harden_http_api(
+            self, api, config or {},
+            throttled_routes={
+                "POST /auth/login": (
+                    DEFAULT_LOGIN_RATE_LIMIT, DEFAULT_LOGIN_BURST_LIMIT,
+                ),
+            },
         )
 
         return api.url, api

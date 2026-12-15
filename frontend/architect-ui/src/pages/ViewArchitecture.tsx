@@ -15,7 +15,7 @@ const ExportPdfButton = lazy(() => import('../components/ExportPdfButton'))
 // handlers / <script>/<foreignObject> from diagram source. The
 // diagram text is LLM-generated from an untrusted customer workload
 // description, so we also DOMPurify the rendered SVG before injecting
-// it (see renderDiagram) — defense in depth against a stored-XSS path.
+// it (see renderDiagram), defense in depth against a stored-XSS path.
 mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' })
 
 // The process_workload prompt asks the model for six numbered sections.
@@ -200,7 +200,7 @@ export default function ViewArchitecture() {
     >{v}</ReactMarkdown>
   )
 
-  // ARCHITECTURE DIAGRAM is the rendered SVG, not markdown — handled
+  // ARCHITECTURE DIAGRAM is the rendered SVG, not markdown, handled
   // specially below. The rest come from the split architecture markdown /
   // extracted cost estimate.
   const tabContent: Record<SectionKey, string> = {

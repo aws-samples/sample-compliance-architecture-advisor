@@ -149,7 +149,10 @@ def _client_error(code):
 def _poll_event(request_id="req-1"):
     """An API Gateway poll for the CFN status (the sync handler path)."""
     return {
-        "requestContext": {"http": {"method": "POST"}},
+        "requestContext": {
+            "http": {"method": "POST"},
+            "authorizer": {"jwt": {"claims": {"cognito:username": "owner-1"}}},
+        },
         "body": json.dumps({"requestId": request_id}),
     }
 
@@ -169,7 +172,7 @@ class _Base(unittest.TestCase):
 
     def _generating_item(self, started):
         """A COMPLETED architecture whose CFN generation is in flight."""
-        item = {"status": "COMPLETED", "cfnStatus": "GENERATING"}
+        item = {"requestedBy": "owner-1", "status": "COMPLETED", "cfnStatus": "GENERATING"}
         if started is not None:
             item["cfnStarted"] = started
         _TABLE.item = item
@@ -306,6 +309,7 @@ class DecimalEncoderTest(_Base):
         """The COMPLETED branch echoes DDB attributes straight into
         json.dumps; a numeric one must not raise TypeError."""
         _TABLE.item = {
+            "requestedBy": "owner-1",
             "status": "COMPLETED", "cfnStatus": "COMPLETED",
             "cfnPreview": "AWSTemplateFormatVersion: '2010-09-09'",
             "cfnUrl": "https://example/dl", "consoleUrl": "https://example/c",
@@ -324,7 +328,7 @@ class _GenerateBase(_Base):
     def setUp(self):
         super().setUp()
         _TABLE.item = {
-            "status": "COMPLETED", "architecture": "an architecture",
+            "requestedBy": "owner-1", "status": "COMPLETED", "architecture": "an architecture",
         }
 
     def _run_generate(self, error=None, context=mock.sentinel.default):

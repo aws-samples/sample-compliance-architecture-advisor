@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
-import { signIn, AccessDeniedError, isSsoProvider, beginSsoLogin } from '@/lib/auth';
+import { signIn, AccessDeniedError } from '@/lib/auth';
 import { useAuthStore } from '@/stores/auth-store';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -58,34 +58,6 @@ export function SignInForm() {
     }
   };
 
-  // Identity Center deployments use a hosted-UI redirect instead of a
-  // username/password form.
-  if (isSsoProvider()) {
-    return (
-      <Card className="w-full max-w-[400px] bg-white/5 border-white/10 p-6">
-        {error && (
-          <Alert variant="destructive" className="mb-6">
-            {error}
-          </Alert>
-        )}
-        <p className="text-sm text-white/70 text-center mb-6">
-          Sign in with your organization's single sign-on.
-        </p>
-        <Button
-          type="button"
-          className="w-full h-11"
-          onClick={() => {
-            // beginSsoLogin is async (PKCE challenge is computed with
-            // WebCrypto before the redirect). Surface any config error.
-            beginSsoLogin().catch((e) => setError((e as Error).message));
-          }}
-        >
-          Sign in with SSO
-        </Button>
-      </Card>
-    );
-  }
-
   return (
     <Card className="w-full max-w-[400px] bg-white/5 border-white/10 p-6">
       {error && (
@@ -101,7 +73,7 @@ export function SignInForm() {
             id="username"
             type="text"
             autoComplete="username"
-            placeholder="AD username"
+            placeholder="Username"
             className="h-11"
             autoFocus
             {...register('username', { required: 'Username is required' })}

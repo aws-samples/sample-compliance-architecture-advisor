@@ -22,7 +22,7 @@ const KEY = 'forge_auth'
 function newClient() {
   return createAuthClient({
     apiUrl: '',
-    provider: 'ldap',
+    provider: 'cognito',
     requiredGroup: null,
     storageKey: KEY,
   })
@@ -92,59 +92,6 @@ describe('#32 token storage hardening', () => {
   })
 })
 
-describe('#47 OAuth Authorization Code + PKCE', () => {
-  beforeEach(() => {
-    sessionStorage.clear()
-    localStorage.clear()
-    vi.restoreAllMocks()
-  })
-
-  function ssoClient() {
-    return createAuthClient({
-      apiUrl: '',
-      provider: 'identity-center',
-      requiredGroup: null,
-      storageKey: KEY,
-      hostedUiUrl: 'https://hosted.example',
-      userPoolClientId: 'client123',
-      callbackPath: '/architect/auth/callback',
-    })
-  }
-
-  it('beginSsoLogin uses response_type=code with a PKCE S256 challenge', async () => {
-    const client = ssoClient()
-    // jsdom window.location is not assignable by default; make href writable.
-    delete (window as any).location
-    ;(window as any).location = { origin: 'https://app.example', href: '' }
-
-    await client.beginSsoLogin()
-
-    const url = new URL((window as any).location.href)
-    expect(url.searchParams.get('response_type')).toBe('code')
-    expect(url.searchParams.get('code_challenge_method')).toBe('S256')
-    expect(url.searchParams.get('code_challenge')).toBeTruthy()
-    expect(url.searchParams.get('state')).toBeTruthy()
-    expect(url.searchParams.get('nonce')).toBeTruthy()
-    // The verifier/state/nonce are stashed for the callback to use.
-    expect(sessionStorage.getItem(`${KEY}_pkce`)).toBeTruthy()
-  })
-
-  it('completeSsoCallback rejects a state mismatch (CSRF guard)', async () => {
-    const client = ssoClient()
-    sessionStorage.setItem(
-      `${KEY}_pkce`,
-      JSON.stringify({ verifier: 'v', state: 'EXPECTED', nonce: 'n' }),
-    )
-    delete (window as any).location
-    ;(window as any).location = {
-      origin: 'https://app.example',
-      search: '?code=abc&state=ATTACKER',
-      href: '',
-    }
-    await expect(client.completeSsoCallback()).rejects.toThrow(/state mismatch/i)
-  })
-})
-
 describe('#126 proactive token-expiry', () => {
   beforeEach(() => {
     sessionStorage.clear()
@@ -162,7 +109,7 @@ describe('#126 proactive token-expiry', () => {
 
   function client() {
     return createAuthClient({
-      apiUrl: '', provider: 'ldap', requiredGroup: null, storageKey: KEY,
+      apiUrl: '', provider: 'cognito', requiredGroup: null, storageKey: KEY,
     })
   }
 

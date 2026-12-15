@@ -1,7 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SignInPage } from '@/pages/SignInPage';
-import { AuthCallbackPage } from '@/pages/AuthCallbackPage';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { ResultsPage } from '@/pages/ResultsPage';
 import { ReviewPage } from '@/pages/ReviewPage';
@@ -30,7 +29,6 @@ function App() {
         <Routes>
           {/* Public routes */}
           <Route path="/auth/signin" element={<SignInPage />} />
-          <Route path="/auth/callback" element={<AuthCallbackPage />} />
 
           {/* Protected routes */}
           <Route element={<ProtectedRoute />}>

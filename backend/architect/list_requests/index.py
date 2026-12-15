@@ -10,7 +10,7 @@ ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "")
 MAX_ITEMS = 100
 
 # Groups allowed to enumerate every customer's requests.
-ADMIN_GROUPS = {"forge-internal", "forge-pace-admin"}
+ADMIN_GROUPS = {"forge-internal"}
 
 HEADERS = {
     "Content-Type": "application/json",

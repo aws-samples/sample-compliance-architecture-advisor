@@ -155,10 +155,10 @@ All would be inaccurate today.
 
 1. **"Prevents hallucinations" / "guarantees accuracy."** The controls reduce and expose
    errors; they do not eliminate them.
-2. **"A human approves every AI output."** Untrue - step 4 happens automatically once step 3
-   passes. The human approval is at step 7 only. This is the single easiest way to make the
-   slide indefensible.
-3. **Present-tense "blocks harmful content."** Those filters currently detect and report.
+2. **"A human approves every AI output."** Untrue. A reviewer approves each PACE evaluation
+   before it is published (step 4), and a person reviews the generated template (step 7), but
+   not every model output is reviewed individually.
+3. **Present-tense "blocks harmful content."** The guardrail is off by default and detects and reports only when enabled in monitor mode.
    That is exactly what the footnote covers - which is why the footnote should stay.
 4. **Any accuracy percentage, hallucination rate, or benchmark.** None has been measured.
 5. **A named model, vendor benchmark, or "state of the art" framing.** Out of scope and it

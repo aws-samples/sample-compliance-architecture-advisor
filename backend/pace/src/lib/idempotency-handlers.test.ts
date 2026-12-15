@@ -168,7 +168,7 @@ describe('S4 create-policy dispatcher (#137, synchronous confirm)', () => {
   let confirms: string[];
   let releases: string[];
 
-  const body = { name: 'p', s3Key: 'policies/user-uploaded/u/1-p.md', frameworkType: 'nist-800-171', version: '1', tags: [], fileSize: 10 };
+  const body = { name: 'p', s3Key: 'policies/user-uploaded/user-a/3f2b8c1e-5a4d-4e6f-9b0a-1c2d3e4f5a6b.md', frameworkType: 'nist-800-171', version: '1', tags: [], fileSize: 10 };
 
   beforeEach(() => {
     restore?.();

@@ -10,8 +10,8 @@ class AuthConstruct(Construct):
     """Cognito-only authentication for the public FORGE sample.
 
     The public sample deliberately supports only administrator-created Cognito
-    users. It does not package an LDAP bridge, an Active Directory dependency,
-    or an external identity-provider integration. API Gateway remains the
+    users. It does not integrate a directory service or an external
+    identity provider. API Gateway remains the
     authorization boundary for issued Cognito JWTs.
     """
 
@@ -37,7 +37,6 @@ class AuthConstruct(Construct):
         self.user_pool = user_pool
         self.app_client = app_client
         self.provider = "cognito"
-        self.auth_ldap_fn = None
 
         login_env = {
             "USER_POOL_ID": user_pool.user_pool_id,

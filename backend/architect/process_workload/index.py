@@ -537,9 +537,9 @@ def _apply_guardrail(response_text, query):
 
 
 # Unit tokens that mark a dollar amount as a monthly / annual figure.
-# The amount must be directly suffixed by one of these (e.g. "$9,528/month"),
+# The amount must be directly suffixed by one of these (e.g. "$10,000/month"),
 # which is how we tell a real total apart from a per-unit RATE like
-# "$0.192/hr" or an unadorned line item in a "Est. Monthly Cost" column.
+# "$0.100/hr" or an unadorned line item in a "Est. Monthly Cost" column.
 _PERIOD_UNITS = {
     "monthly": r"(?:/|\s*per\s+)?mo(?:nth)?\b",
     "annual": r"(?:/|\s*per\s+)?(?:yr\b|year\b|annum\b|annually\b)",
@@ -549,9 +549,9 @@ _PERIOD_UNITS = {
 def _extract_total(cost_text, period):
     """Extract the monthly or annual TOTAL dollar amount from cost estimate text.
 
-    The model emits amounts in three shapes: per-unit rates ("$0.192/hr"),
-    line items in a table column ("~$561"), and period totals
-    ("~$9,528/month", "~$114,336/year"). Only the last is a real total, so we
+    The model emits amounts in three shapes: per-unit rates ("$0.100/hr"),
+    line items in a table column ("~$500"), and period totals
+    ("~$10,000/month", "~$120,000/year"). Only the last is a real total, so we
     anchor on a dollar amount that is directly suffixed by a month/year unit
     and, among those, prefer a row that also says "total" (falling back to the
     largest, which is the undiscounted headline figure). This avoids the old

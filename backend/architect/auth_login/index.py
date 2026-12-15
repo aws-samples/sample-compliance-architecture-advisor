@@ -131,8 +131,15 @@ def handler(event, context):
         return _err(400, "Username and password required")
 
     try:
-        _seed_cognito_groups(username)
+        # Authenticate first. Groups are only seeded for a user whose
+        # password was accepted, then tokens are reissued so the ID token
+        # carries the new groups.
         authentication = _issue_tokens(username, password)
+        if EMAIL_GROUP_MAP.get(username) and not set(
+            EMAIL_GROUP_MAP[username]
+        ) <= _current_groups(username):
+            _seed_cognito_groups(username)
+            authentication = _issue_tokens(username, password)
     except cognito.exceptions.NotAuthorizedException:
         return _err(401, "Invalid username or password")
     except cognito.exceptions.UserNotFoundException:

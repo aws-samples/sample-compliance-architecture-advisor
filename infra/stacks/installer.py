@@ -59,6 +59,12 @@ _ASSET_EXCLUDES = [
 ]
 
 
+# Fixed so the build role's trust policy can reference the project ARN
+# without a circular dependency on the project resource.
+_PROJECT_NAME = "forge-installer"
+_DEFAULT_QUALIFIER = "hnb659fds"
+
+
 class InstallerStack(cdk.Stack):
     def __init__(self, scope: Construct, id: str, **kwargs):
         super().__init__(scope, id, **kwargs)
@@ -94,28 +100,62 @@ class InstallerStack(cdk.Stack):
         )
 
         # --- CodeBuild service role ---
-        # This role deploys the entire FORGE application, so it is broad by
-        # necessity: it creates IAM roles, Cognito pools, CloudFront, API
-        # Gateway, Lambda, DynamoDB, S3, and (optionally) Bedrock/AOSS
-        # resources via CloudFormation. It is scoped to what the deploy
-        # touches rather than raw AdministratorAccess, and it lives only
-        # for the life of the installer stack. A reviewer should read this
-        # as "the CI role that runs cdk deploy for this app."
+        # SECURITY NOTE: the installer runs with effective administrator
+        # rights in this account and region. The build runs `cdk deploy`,
+        # which assumes the CDK bootstrap deploy role and the
+        # CloudFormation execution role created by `cdk bootstrap`. The
+        # default execution role carries AdministratorAccess, so anything
+        # the build can deploy through it is unrestricted. The statements
+        # below limit what the CodeBuild role itself can call directly, but
+        # they do not limit what a deployed template can do.
+        #
+        # Before using this installer outside a throwaway account, consider
+        # (1) bootstrapping with a custom execution policy
+        # (`cdk bootstrap --cloudformation-execution-policies <policy-arn>`)
+        # that covers only the services FORGE uses, and (2) deleting the
+        # ForgeInstaller stack once the install finishes, which removes this
+        # role and the CodeBuild project.
+        #
+        # The trust policy only lets CodeBuild assume the role on behalf of
+        # this account, and only from the forge-installer project.
         build_role = iam.Role(
             self, "InstallerBuildRole",
-            assumed_by=iam.ServicePrincipal("codebuild.amazonaws.com"),
+            assumed_by=iam.ServicePrincipal(
+                "codebuild.amazonaws.com",
+                conditions={
+                    "StringEquals": {"aws:SourceAccount": self.account},
+                    "ArnLike": {
+                        "aws:SourceArn": (
+                            f"arn:{self.partition}:codebuild:{self.region}:"
+                            f"{self.account}:project/{_PROJECT_NAME}"
+                        ),
+                    },
+                },
+            ),
             description="Runs the FORGE in-account installer build.",
         )
 
-        # CDK deploys through CloudFormation using the bootstrap
-        # deploy/exec roles; the build must be able to assume the CDK
-        # bootstrap roles and drive CloudFormation + read/write the
-        # bootstrap asset bucket.
+        # CDK deploys through CloudFormation using the bootstrap roles.
+        # Allow assuming only the deploy, file-publishing, lookup and
+        # image-publishing roles of the default qualifier in this account
+        # and region (exact ARNs, no wildcard prefix). If the account was
+        # bootstrapped with a different qualifier, set the
+        # "@aws-cdk/core:bootstrapQualifier" context value.
+        qualifier = (
+            self.node.try_get_context("@aws-cdk/core:bootstrapQualifier")
+            or _DEFAULT_QUALIFIER
+        )
         build_role.add_to_policy(iam.PolicyStatement(
             sid="AssumeCdkBootstrapRoles",
             actions=["sts:AssumeRole"],
             resources=[
-                f"arn:{self.partition}:iam::{self.account}:role/cdk-*"
+                (
+                    f"arn:{self.partition}:iam::{self.account}:role/"
+                    f"cdk-{qualifier}-{kind}-role-{self.account}-{self.region}"
+                )
+                for kind in (
+                    "deploy", "file-publishing", "lookup", "image-publishing",
+                )
             ],
         ))
         forge_stack_resources = [
@@ -244,7 +284,7 @@ class InstallerStack(cdk.Stack):
 
         project = codebuild.Project(
             self, "InstallerProject",
-            project_name="forge-installer",
+            project_name=_PROJECT_NAME,
             role=build_role,
             timeout=Duration.hours(1),
             environment=codebuild.BuildEnvironment(

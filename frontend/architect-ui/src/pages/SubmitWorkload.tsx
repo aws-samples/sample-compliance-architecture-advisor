@@ -52,7 +52,7 @@ export default function SubmitWorkload() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    // A loaded workload already has an architecture — view it instead of
+    // A loaded workload already has an architecture, view it instead of
     // generating a new one.
     if (loadedRequestId) {
       navigate(`/architecture/${loadedRequestId}`)
@@ -81,8 +81,8 @@ export default function SubmitWorkload() {
           <h2>Submit Your Workload</h2>
           <p className="hint">
             {loadedRequestId
-              ? 'Viewing a previously submitted workload. Fields are read-only — click "New Workload" to compose a new one.'
-              : 'Describe the workload you want to deploy on AWS. Our AI advisor will analyze it against organizational policies and generate a compliant architecture with a deployable CloudFormation template.'}
+              ? 'Viewing a previously submitted workload. Fields are read-only, click "New Workload" to compose a new one.'
+              : 'Describe the workload you want to deploy on AWS. Our AI advisor will analyze it against organizational policies and generate a reference architecture with compliance considerations to review, plus a CloudFormation template that you must review and test before use.'}
           </p>
           <form onSubmit={handleSubmit}>
             <label htmlFor="customerName">Customer / Team Name <span style={{ color: 'var(--muted)', fontWeight: 400 }}>(optional)</span></label>
@@ -131,7 +131,7 @@ export default function SubmitWorkload() {
 
         {/* NOTE: shows ALL users' submissions (shared workspace). We
             probably want to scope this to the signed-in user in the
-            future — see the matching note in backend/architect/
+            future, see the matching note in backend/architect/
             list_requests/index.py. */}
         <div className="card">
           <h2>Previously Submitted Workloads{!requestsLoading && ` (${requests.length})`}</h2>
@@ -169,7 +169,7 @@ export default function SubmitWorkload() {
                       </button>
                     </td>
                     <td style={{ padding: '8px 12px', maxWidth: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {r.workloadDescription?.slice(0, 100) || '—'}
+                      {r.workloadDescription?.slice(0, 100) || '-'}
                     </td>
                     <td style={{ padding: '8px 12px' }}>
                       <span className={`status ${r.status === 'COMPLETED' ? 'status-completed' : r.status === 'FAILED' ? 'status-failed' : 'status-processing'}`}>
@@ -177,10 +177,10 @@ export default function SubmitWorkload() {
                       </span>
                     </td>
                     <td style={{ padding: '8px 12px', color: r.cfnStatus === 'COMPLETED' ? 'var(--success)' : 'var(--muted)' }}>
-                      {r.cfnStatus || '—'}
+                      {r.cfnStatus || '-'}
                     </td>
                     <td style={{ padding: '8px 12px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>
-                      {r.createdAt ? new Date(r.createdAt * 1000).toLocaleString() : '—'}
+                      {r.createdAt ? new Date(r.createdAt * 1000).toLocaleString() : '-'}
                     </td>
                   </tr>
                 ))}

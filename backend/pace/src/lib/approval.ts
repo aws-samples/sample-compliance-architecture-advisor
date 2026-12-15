@@ -135,6 +135,7 @@ import {
 } from './analysis-schema.js';
 import { REVIEWER_GROUP } from './auth-claims.js';
 import { deriveFindingId } from './finding-id.js';
+import { screenRemediation, screenRemediationCode } from './remediation-guard.js';
 import { hasUnresolvedFollowUps } from './adjudication.js';
 import {
   buildAdjudicatedFrameworkVerdicts,
@@ -771,10 +772,26 @@ export async function processApproval(
   // The publisher computes its headline over both open and accepted-risk gaps,
   // which keeps accepted mitigatable gaps conditional and accepted hard stops
   // not approved.
+  // Compensating control (PCSR F30): model-generated snippets are screened
+  // against the deny-list before they are persisted or published. A snippet
+  // that fails keeps its summary and has its code replaced by a note.
+  const screenedRemediationGaps = remediation.gaps.map((gap) => ({
+    ...gap,
+    remediation: screenRemediation(gap.remediation),
+  }));
+  const blockedSnippets = remediation.gaps.filter(
+    (gap) => !screenRemediationCode(gap.remediation.code).allowed
+  ).length;
+  if (blockedSnippets > 0) {
+    logger.warn('Generated remediation snippets blocked by deny-list', {
+      evaluationId,
+      blockedSnippets,
+    });
+  }
   const publishedGaps: Finding[] = buildAdjudicatedGaps(
     countedFindings.map((o) => o.finding),
     countedFindings.map((o) => o.findingId),
-    remediation.gaps
+    screenedRemediationGaps
   ).map((finding) => {
     const findingId = finding.findingId ?? deriveFindingId(finding);
     const disposition = dispositionById.get(findingId);

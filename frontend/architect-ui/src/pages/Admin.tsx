@@ -36,9 +36,9 @@ export default function Admin() {
                       {r.requestId?.slice(0, 8)}
                     </Link>
                   </td>
-                  <td style={{ padding: '8px 12px' }}>{r.requestedBy || '—'}</td>
+                  <td style={{ padding: '8px 12px' }}>{r.requestedBy || '-'}</td>
                   <td style={{ padding: '8px 12px', maxWidth: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {r.workloadDescription?.slice(0, 100) || '—'}
+                    {r.workloadDescription?.slice(0, 100) || '-'}
                   </td>
                   <td style={{ padding: '8px 12px' }}>
                     <span className={`status ${r.status === 'COMPLETED' ? 'status-completed' : r.status === 'FAILED' ? 'status-failed' : 'status-processing'}`}>
@@ -46,10 +46,10 @@ export default function Admin() {
                     </span>
                   </td>
                   <td style={{ padding: '8px 12px', color: r.cfnStatus === 'COMPLETED' ? '#4caf50' : '#999' }}>
-                    {r.cfnStatus || '—'}
+                    {r.cfnStatus || '-'}
                   </td>
                   <td style={{ padding: '8px 12px', color: '#999', whiteSpace: 'nowrap' }}>
-                    {r.createdAt ? new Date(r.createdAt * 1000).toLocaleString() : '—'}
+                    {r.createdAt ? new Date(r.createdAt * 1000).toLocaleString() : '-'}
                   </td>
                 </tr>
               ))}

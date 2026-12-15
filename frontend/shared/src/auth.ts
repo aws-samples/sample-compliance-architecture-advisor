@@ -1,9 +1,8 @@
 // Unified FORGE auth client.
 //
-// Handles the LDAP→Cognito JWT flow (POST /auth/login) and the
-// Identity Center hosted-UI SSO flow. Both UIs import from here —
-// configuration (required group, storage key, callback path) is
-// injected via AuthConfig.
+// Handles the Cognito username and password flow (POST /auth/login).
+// Both UIs import from here. Configuration (required group, storage
+// key) is injected via AuthConfig.
 
 export const SAME_ORIGIN_API_SENTINEL = '__SAME_ORIGIN__';
 
@@ -18,11 +17,14 @@ export interface AuthUser {
   userId?: string;
 }
 
+/** The only supported auth provider. */
+export type AuthProvider = 'cognito';
+
 export interface AuthConfig {
   /** Base URL for API calls (empty string = same origin). */
   apiUrl: string;
-  /** Auth provider: 'ldap' | 'cognito' | 'identity-center'. */
-  provider: string;
+  /** Auth provider. Only 'cognito' is supported. */
+  provider: AuthProvider;
   /**
    * Cognito group(s) that gate ENTRY to the app (null = no gate).
    *
@@ -36,12 +38,6 @@ export interface AuthConfig {
   requiredGroup: string | string[] | null;
   /** localStorage key prefix to avoid collisions between UIs. */
   storageKey: string;
-  /** Hosted UI URL for SSO — only needed when provider is 'identity-center'. */
-  hostedUiUrl?: string;
-  /** Cognito user pool client ID — only needed for SSO. */
-  userPoolClientId?: string;
-  /** OAuth callback path (e.g. '/evaluate/auth/callback'). */
-  callbackPath?: string;
 }
 
 // Only the id token is persisted, and only in sessionStorage.
@@ -90,16 +86,13 @@ function decodeClaims(idToken: string): Record<string, unknown> {
 }
 
 export class AccessDeniedError extends Error {
-  constructor(provider: string, group: string | string[]) {
+  constructor(_provider: AuthProvider, group: string | string[]) {
     // Tolerate both the single-group and any-of forms. The message
     // lists every acceptable group so the user knows all the ways in.
     const groups = Array.isArray(group) ? group : [group];
     const list = groups.map((g) => `\`${g}\``).join(', ');
     const noun = groups.length > 1 ? 'one of' : '';
-    const how =
-      provider === 'ldap'
-        ? `Ask an admin to add you to the AD group that maps to ${noun ? `${noun}: ` : ''}${list}.`
-        : `Ask an admin to add you to ${noun ? `one of these Cognito groups: ${list}` : `the ${list} Cognito group`}.`;
+    const how = `Ask an admin to add you to ${noun ? `one of these Cognito groups: ${list}` : `the ${list} Cognito group`}.`;
     super(`Your account doesn't have access. ${how}`);
     this.name = 'AccessDeniedError';
   }
@@ -119,15 +112,7 @@ export function isGroupAllowed(
 }
 
 export function createAuthClient(config: AuthConfig) {
-  const {
-    apiUrl,
-    provider,
-    requiredGroup,
-    storageKey,
-    hostedUiUrl,
-    userPoolClientId,
-    callbackPath,
-  } = config;
+  const { apiUrl, provider: _provider, requiredGroup, storageKey } = config;
 
   // Normalize the gate to an array once: null → no gate ([]), a single
   // string → [string], a string[] → itself ("any of these").
@@ -164,7 +149,7 @@ export function createAuthClient(config: AuthConfig) {
 
   function assertGroup(groups: string[]): void {
     if (!isGroupAllowed(groups, requiredGroups)) {
-      throw new AccessDeniedError(provider, requiredGroups);
+      throw new AccessDeniedError(_provider, requiredGroups);
     }
   }
 
@@ -217,7 +202,7 @@ export function createAuthClient(config: AuthConfig) {
   // proactively and redirect cleanly instead of firing a request that
   // is guaranteed to 401 (#126). We can't silently refresh: #32
   // deliberately stopped persisting the refresh token for XSS safety,
-  // and the LDAP flow has no usable OAuth refresh token (shadow pw).
+  // and the password login flow returns no refresh token we store.
   function isTokenExpired(): boolean {
     const token = readStored()?.idToken;
     if (!token) return true;
@@ -236,116 +221,6 @@ export function createAuthClient(config: AuthConfig) {
     return decodeGroups(s.idToken);
   }
 
-  function isSsoProvider(): boolean {
-    return provider === 'identity-center';
-  }
-
-  // --- OAuth Authorization Code + PKCE (#47) ---
-  // Replaces the implicit flow (response_type=token), which put the
-  // id_token in the URL fragment — leaking it into history/Referer with
-  // no CSRF or replay protection. Code+PKCE keeps tokens out of the URL,
-  // binds the exchange to this browser via the PKCE verifier, and adds
-  // state (CSRF) + nonce (replay) that we verify on return.
-  const PKCE_KEY = `${storageKey}_pkce`;
-
-  function b64url(bytes: Uint8Array): string {
-    let s = '';
-    for (const b of bytes) s += String.fromCharCode(b);
-    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  }
-
-  function randomString(): string {
-    const a = new Uint8Array(32);
-    crypto.getRandomValues(a);
-    return b64url(a);
-  }
-
-  async function sha256(input: string): Promise<string> {
-    const digest = await crypto.subtle.digest(
-      'SHA-256',
-      new TextEncoder().encode(input),
-    );
-    return b64url(new Uint8Array(digest));
-  }
-
-  async function beginSsoLogin(): Promise<void> {
-    if (!hostedUiUrl || !userPoolClientId) {
-      throw new Error('SSO is not configured for this deployment.');
-    }
-    const verifier = randomString();
-    const state = randomString();
-    const nonce = randomString();
-    // Stash the one-time secrets for the callback to verify/exchange.
-    sessionStorage.setItem(
-      PKCE_KEY,
-      JSON.stringify({ verifier, state, nonce }),
-    );
-    const redirectUri = `${window.location.origin}${callbackPath}`;
-    const params = new URLSearchParams({
-      client_id: userPoolClientId,
-      response_type: 'code',
-      scope: 'openid email profile',
-      redirect_uri: redirectUri,
-      state,
-      nonce,
-      code_challenge: await sha256(verifier),
-      code_challenge_method: 'S256',
-    });
-    window.location.href = `${hostedUiUrl}/oauth2/authorize?${params}`;
-  }
-
-  async function completeSsoCallback(): Promise<AuthUser | null> {
-    const q = new URLSearchParams(window.location.search);
-    const code = q.get('code');
-    const returnedState = q.get('state');
-    if (!code) return null;
-
-    const raw = sessionStorage.getItem(PKCE_KEY);
-    sessionStorage.removeItem(PKCE_KEY);
-    if (!raw) throw new Error('Missing PKCE state; restart sign-in.');
-    const { verifier, state, nonce } = JSON.parse(raw);
-
-    // CSRF: the state we sent must come back unchanged.
-    if (!returnedState || returnedState !== state) {
-      throw new Error('State mismatch; possible CSRF. Sign-in aborted.');
-    }
-
-    // Exchange the code for tokens at the hosted-UI token endpoint.
-    const redirectUri = `${window.location.origin}${callbackPath}`;
-    const res = await fetch(`${hostedUiUrl}/oauth2/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        client_id: userPoolClientId!,
-        code,
-        redirect_uri: redirectUri,
-        code_verifier: verifier,
-      }),
-    });
-    if (!res.ok) throw new Error('Token exchange failed.');
-    const tokens = await res.json();
-    const idToken = tokens.id_token;
-    if (!idToken) throw new Error('No id_token in token response.');
-
-    // Replay: the nonce we sent must be echoed in the id_token.
-    const claims = decodeClaims(idToken);
-    if (claims.nonce && claims.nonce !== nonce) {
-      throw new Error('Nonce mismatch; possible replay. Sign-in aborted.');
-    }
-
-    const groups = decodeGroups(idToken);
-    assertGroup(groups);
-
-    const username =
-      (claims.email as string) ||
-      (claims['cognito:username'] as string) ||
-      'sso-user';
-
-    writeStored({ username, idToken, groups });
-    return { username, groups };
-  }
-
   return {
     signIn,
     signOut,
@@ -354,8 +229,5 @@ export function createAuthClient(config: AuthConfig) {
     getUsername,
     getGroups,
     isTokenExpired,
-    isSsoProvider,
-    beginSsoLogin,
-    completeSsoCallback,
   };
 }

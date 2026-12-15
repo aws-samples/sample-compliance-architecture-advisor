@@ -13,8 +13,7 @@ export const handler = async (event: APIGatewayProxyEvent): Promise<APIGatewayPr
   const config = {
     userPoolId: process.env.USER_POOL_ID ?? '',
     userPoolClientId: process.env.USER_POOL_CLIENT_ID ?? '',
-    authProvider: process.env.AUTH_PROVIDER ?? 'ldap',
-    hostedUiUrl: process.env.HOSTED_UI_URL ?? '',
+    authProvider: process.env.AUTH_PROVIDER ?? 'cognito',
     partition: process.env.PARTITION ?? 'aws',
     region: process.env.AWS_REGION ?? 'us-east-1',
   };

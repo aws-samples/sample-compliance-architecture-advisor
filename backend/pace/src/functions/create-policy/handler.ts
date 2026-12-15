@@ -8,6 +8,7 @@ import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { randomUUID } from 'crypto';
 import { STANDARD_CLIENT_CONFIG } from '../../lib/aws-client-config.js';
 import * as idempotency from '../../lib/idempotency.js';
+import { isOwnedPolicyKey } from '../../lib/policy-key.js';
 
 const logger = new Logger({ serviceName: 'create-policy-handler' });
 
@@ -146,6 +147,21 @@ export const handler = async (event: APIGatewayProxyEvent): Promise<APIGatewayPr
     }
 
     const { name, s3Key, frameworkType, version, tags, fileSize } = parseResult.data;
+
+    // The key must be one the presign step issued to THIS caller:
+    // policies/user-uploaded/{caller}/{uuid}.(md|txt). Anything else, including
+    // another user's prefix or a traversal attempt, is rejected (PCSR F28).
+    if (!isOwnedPolicyKey(userId, s3Key)) {
+      logger.warn('Rejected s3Key outside the caller upload prefix', { userId });
+      return {
+        statusCode: 400,
+        headers: corsHeaders(event.headers?.origin || event.headers?.Origin),
+        body: JSON.stringify({
+          error: 'Validation Error',
+          message: 's3Key must be a key returned by the presigned URL step for this user',
+        }),
+      };
+    }
 
     // ---- Idempotency claim (#137, S4 - synchronous site): claim ->
     // PutCommand -> CONFIRM. Timestamp hoisted ABOVE the claim so the stored

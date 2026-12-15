@@ -35,9 +35,9 @@ phases:
       python: 3.12
     commands:
       - echo "==> Installing AWS CDK CLI"
-      - npm install -g aws-cdk@2
+      - npm install -g aws-cdk@2.1149.0
       - echo "==> Installing infra Python deps"
-      - python3 -m pip install --upgrade pip >/dev/null
+      - python3 -m pip install pip==26.2.2 >/dev/null
       - python3 -m pip install -r infra/requirements.txt >/dev/null
 
   pre_build:

@@ -41,7 +41,7 @@ def load_template(stack_name):
     path = os.path.join(CDK_OUT, "%s.template.json" % stack_name)
     if not os.path.isfile(path):
         raise unittest.SkipTest(
-            "%s not synthed. Run: cd infra && cdk synth %s --context config=jcdimagg"
+            "%s not synthed. Run: cd infra && cdk synth %s --context config=sandbox"
             % (os.path.basename(path), stack_name)
         )
     with open(path) as fh:

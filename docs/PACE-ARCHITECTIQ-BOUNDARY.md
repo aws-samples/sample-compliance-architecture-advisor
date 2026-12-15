@@ -92,15 +92,14 @@ Serverless collection, CloudFront, and one HTTP API that routes `/api/pace/*` an
    granted table-wide access. PACE and ArchitectIQ records are separated by key prefix and
    convention, not by IAM. Fine for a single-tenant customer deployment; worth tightening
    before anything multi-tenant.
-2. **The handoff has no approval gate.** A finished PACE evaluation crosses the border and
-   becomes ArchitectIQ's reference data automatically. Adding approve-before-publish is the
-   top production hardening item.
+2. **The handoff is gated by human approval.** A finished PACE evaluation does not reach
+   ArchitectIQ until a reviewer in `forge-pace-reviewer` adjudicates every finding and
+   approves it, and the approver cannot be the person who ran the evaluation
+   (`backend/pace/src/lib/approval.ts`). Publication to `validated-services/` happens only
+   after approval and successful remediation.
 
-Both caveats are addressed by the forward-looking `.kiro/specs/pace-review-and-adjudication/`
-spec, which also records what that iteration deliberately leaves out (see its **Requirement 12
-— Non-goals** and the design's **Known Limitations & Trade-offs**): **reviewer notification and
-assignment are deferred** (adjudication is open to anyone in the reviewer/approver group, with
-routing to follow once the gate is proven), and **tenancy stays as-is** — shared-workspace
-visibility with shared-table, prefix-only isolation. Note that adjudication data (justifications,
-authority references, accepted-risk memos) *raises the stakes on that tenancy*, so tightening it
-should be revisited before any multi-tenant use rather than treated as already solved.
+Review routing is not implemented: adjudication is open to anyone in the reviewer group.
+Tenancy stays as-is, with shared-workspace visibility and shared-table, prefix-only
+isolation. Adjudication data (justifications, authority references, accepted-risk memos)
+raises the stakes on that tenancy, so tighten it before any multi-tenant use rather than
+treating it as solved.

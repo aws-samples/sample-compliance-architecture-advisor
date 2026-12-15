@@ -2,7 +2,6 @@ export interface RuntimeConfig {
   userPoolId: string;
   userPoolClientId: string;
   authProvider: string;
-  hostedUiUrl: string;
   partition: string;
   region: string;
 }

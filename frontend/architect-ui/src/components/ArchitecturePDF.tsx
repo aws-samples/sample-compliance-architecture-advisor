@@ -94,7 +94,7 @@ export function ArchitecturePDF({ workloadName, customerName, createdAt, archite
 
         {renderMarkdown(architecture)}
 
-        <Text style={styles.footer} fixed>FORGE · ArchitectIQ — Compliant Architecture Recommendation</Text>
+        <Text style={styles.footer} fixed>FORGE · ArchitectIQ: Reference Architecture Recommendation</Text>
       </Page>
     </Document>
   )

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FORGE — Framework-Optimized Reference Generation Engine</title>
+  <title>FORGE, Framework-Optimized Reference Generation Engine</title>
   <style>
     :root {
       --bg: #0b1f3a;
@@ -113,7 +113,7 @@
   </header>
 
   <main>
-    <h1>Compliant AWS architectures, <span class="accent">forged</span> from validated policy.</h1>
+    <h1>Reference AWS architectures, <span class="accent">forged</span> from validated policy.</h1>
     <p class="lede">
       FORGE unifies compliance evaluation and architecture advisory into a single
       serverless platform. Architects validate AWS services against frameworks,
@@ -122,7 +122,7 @@
 
     <div class="cards">
       <a class="card" href="/evaluate/">
-        <span class="pill">Internal — Architects</span>
+        <span class="pill">Internal, Architects</span>
         <h2>PACE</h2>
         <p>Evaluate AWS services against compliance frameworks. Upload policy
         documents, generate gap analyses, and publish validated assessments.</p>
@@ -131,9 +131,9 @@
       <a class="card" href="/architect/">
         <span class="pill">Customer-facing</span>
         <h2>ArchitectIQ</h2>
-        <p>Describe a workload, receive a compliant architecture
-        recommendation backed by PACE-validated services and one-click
-        CloudFormation templates.</p>
+        <p>Describe a workload, receive a reference architecture
+        with compliance considerations to review, backed by PACE-validated
+        services and a generated CloudFormation template.</p>
         <span class="arrow">Open ArchitectIQ →</span>
       </a>
     </div>
@@ -147,7 +147,7 @@
     (function () {
       try {
         // Session lives in sessionStorage (see frontend/shared/src/auth.ts,
-        // #32) — not localStorage. Fall back to localStorage only to catch a
+        // #32), not localStorage. Fall back to localStorage only to catch a
         // session from a pre-#32 bundle still open in another tab.
         var raw = sessionStorage.getItem('forge_auth')
           || localStorage.getItem('forge_auth');

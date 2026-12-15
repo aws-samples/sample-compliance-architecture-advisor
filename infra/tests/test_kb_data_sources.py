@@ -65,7 +65,7 @@ def _load_template():
     if not os.path.isfile(TEMPLATE):
         raise unittest.SkipTest(
             "ForgeKnowledgeBase not synthed. Run: cd infra && "
-            "cdk synth ForgeKnowledgeBase --context config=jcdimagg"
+            "cdk synth ForgeKnowledgeBase --context config=sandbox"
         )
     with open(TEMPLATE) as fh:
         return json.load(fh)

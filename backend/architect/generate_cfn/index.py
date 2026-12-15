@@ -27,6 +27,10 @@ MODEL_ID = os.environ.get("MODEL_ID", "us.anthropic.claude-sonnet-4-6")
 
 ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "")
 
+# Groups that may act on any request, not just their own. Keep identical to
+# get_architecture/index.py and list_requests/index.py.
+ADMIN_GROUPS = {"forge-internal"}
+
 # A GENERATING request older than this is treated as stuck and re-triggered.
 GENERATION_STALE_SECONDS = 300
 
@@ -272,6 +276,25 @@ def _invoke_model_with_retry(payload, context):
             )
 
 
+def _claims(event):
+    auth = event.get("requestContext", {}).get("authorizer", {})
+    return auth.get("jwt", {}).get("claims", auth.get("claims", {})) or {}
+
+
+def _caller(event):
+    """Return (username, groups) from the verified JWT claims. The API
+    Gateway JWT authorizer already validated the token; we only read it.
+    Same logic as get_architecture/index.py."""
+    claims = _claims(event)
+    username = claims.get("cognito:username") or claims.get("sub") or ""
+    raw = claims.get("cognito:groups", "")
+    if isinstance(raw, str):
+        groups = {g for g in raw.strip("[]").replace(" ", ",").split(",") if g}
+    else:
+        groups = set(raw or [])
+    return username, groups
+
+
 def handler(event, context):
     if event.get("requestContext", {}).get("http", {}).get("method") == "OPTIONS":
         return {"statusCode": 200, "headers": HEADERS, "body": ""}
@@ -292,6 +315,17 @@ def handler(event, context):
         Key={"PK": f"REQ#{request_id}", "SK": "METADATA"},
     )
     item = response.get("Item")
+
+    # IDOR guard: only the owner or an admin-group member may read or
+    # generate a template for a request. Anyone else gets 404 (not 403) so
+    # we do not confirm the request exists. This runs before any table
+    # write, Lambda invoke or Bedrock call.
+    if item:
+        username, groups = _caller(event)
+        owner = item.get("requestedBy")
+        if not owner or (owner != username and not (groups & ADMIN_GROUPS)):
+            return {"statusCode": 404, "headers": HEADERS, "body": json.dumps({"error": "Request not found"})}
+
     if not item or item.get("status") != "COMPLETED":
         return {"statusCode": 400, "headers": HEADERS, "body": json.dumps({"error": "Architecture not ready"})}
 

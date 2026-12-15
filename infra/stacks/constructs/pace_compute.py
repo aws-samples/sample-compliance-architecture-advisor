@@ -41,8 +41,7 @@ PACE_FUNCTIONS = [
     # artifact (original snapshot + every audit event + final dispositions with
     # justifications/authorities + raw and adjusted verdicts). Read-only,
     # DynamoDB-only (no Bedrock), so the fast 10s/256MB preset like the other
-    # API handlers. The shared pace_role's DynamoDB grant covers the reads; no
-    # new IAM grant is needed.
+    # API handlers. It runs on the shared read-only role (DynamoDB Get/Query).
     ("GetAuditTrailFn", "GetAuditTrail", "get-audit-trail", 10, 256, False),
     # Approval gate (pace-review-and-adjudication task 7.1; async-split #SPLIT):
     # POST .../approve — the ONLY path to publication. It now ONLY runs the
@@ -71,17 +70,17 @@ PACE_FUNCTIONS = [
     # the approve path, invoked asynchronously by ApproveEvalFn. It makes the
     # remediation Bedrock InvokeModel call (worst-case 3x re-prompts over the
     # 240s socket timeout) and publishes to S3 (+ KB ingestion when kb_enabled),
-    # so it takes the long 15-min/1024MB preset like ProcessEval. The shared
-    # pace_role already grants bedrock:InvokeModel, S3, and StartIngestionJob
-    # (when kb_enabled) — no NEW grant is needed for publication itself.
+    # so it takes the long 15-min/1024MB preset like ProcessEval. It has its
+    # own role with bedrock:InvokeModel, s3:PutObject on the validated prefix,
+    # and StartIngestionJob (when kb_enabled).
     ("ProcessApprovalFn", "ProcessApproval", "process-approval",
         15 * 60, 1024, False),
     # Evaluation-level review actions (pace-review-and-adjudication tasks
     # 7.2 / 7.3 / 7.4) — Send Back / Override verdict / Add review note.
     # DynamoDB-only (NO Bedrock, NO publish — none of these three publish), so
     # the fast 10s/256MB preset like the other API handlers, NOT the long
-    # ProcessEval/ApproveEval preset. The shared pace_role's DynamoDB grant
-    # covers them; no new IAM grant is needed.
+    # ProcessEval/ApproveEval preset. They run on the shared write role (no
+    # DeleteItem).
     ("SendBackEvalFn", "SendBackEvaluation", "send-back-evaluation",
         10, 256, False),
     ("OverrideVerdictFn", "OverrideVerdict", "override-verdict", 10, 256, False),
@@ -141,40 +140,37 @@ class PaceComputeConstruct(Construct):
         table = shared_stack.table
         policy_bucket = shared_stack.policy_bucket
 
-        # Shared execution role — every PACE Lambda gets the same DDB
-        # + S3 + Bedrock perms. Tightening per-function is Phase-3 work.
-        pace_access_statements = [
-            iam.PolicyStatement(
-                actions=[
-                    "dynamodb:PutItem",
-                    "dynamodb:GetItem",
-                    "dynamodb:UpdateItem",
-                    "dynamodb:DeleteItem",
-                    "dynamodb:ConditionCheckItem",
-                    "dynamodb:Query",
-                    "dynamodb:Scan",
-                ],
-                resources=[
-                    table.table_arn,
-                    f"{table.table_arn}/index/*",
-                ],
-            ),
-            iam.PolicyStatement(
-                actions=[
-                    "s3:GetObject",
-                    "s3:PutObject",
-                    "s3:DeleteObject",
-                    "s3:ListBucket",
-                ],
-                resources=[
-                    policy_bucket.bucket_arn,
-                    f"{policy_bucket.bucket_arn}/*",
-                ],
-            ),
+        # Per-function execution roles (least privilege). Each role carries
+        # exactly the DynamoDB, S3, Bedrock and Lambda actions its handler
+        # (and the lib code it imports) calls. Derived from
+        # backend/pace/src: dynamo-client.ts, idempotency.ts, s3-presigner.ts,
+        # validated-service-publisher.ts, bedrock-client.ts and the handlers.
+        # Nothing in backend/pace calls dynamodb:Scan, s3:DeleteObject or
+        # s3:ListBucket, so none of those are granted. dynamodb:DeleteItem is
+        # granted only to DeleteEvalFn.
+        table_arns = [table.table_arn, f"{table.table_arn}/index/*"]
+        bucket_arn = policy_bucket.bucket_arn
+        # Keep in step with the VALIDATED_PREFIX env var below.
+        validated_prefix = "validated-services/"
+        # Keep in step with generatePresignedUploadUrl in s3-presigner.ts.
+        upload_prefix = "policies/user-uploaded/"
+
+        def ddb(actions):
+            return iam.PolicyStatement(actions=actions, resources=table_arns)
+
+        # Read: GetCommand and QueryCommand only.
+        ddb_read = ["dynamodb:GetItem", "dynamodb:Query"]
+        # Write: adds Put, Update and ConditionCheck (used inside
+        # TransactWriteItems). No DeleteItem.
+        ddb_write = ddb_read + [
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem",
+            "dynamodb:ConditionCheckItem",
         ]
 
+        bedrock_statements = []
         if bedrock_enabled:
-            pace_access_statements.append(
+            bedrock_statements.append(
                 iam.PolicyStatement(
                     actions=["bedrock:InvokeModel"],
                     resources=[
@@ -193,27 +189,8 @@ class PaceComputeConstruct(Construct):
                     ],
                 )
             )
-
-        pace_role = iam.Role(
-            self, "PaceLambdaRole",
-            assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"),
-            managed_policies=[
-                iam.ManagedPolicy.from_aws_managed_policy_name(
-                    "service-role/AWSLambdaBasicExecutionRole"
-                ),
-                iam.ManagedPolicy.from_aws_managed_policy_name(
-                    "service-role/AWSLambdaVPCAccessExecutionRole"
-                ),
-            ],
-            inline_policies={
-                "PaceAccess": iam.PolicyDocument(
-                    statements=pace_access_statements,
-                ),
-            },
-        )
-
         if guardrails_enabled:
-            pace_role.add_to_policy(iam.PolicyStatement(
+            bedrock_statements.append(iam.PolicyStatement(
                 actions=["bedrock:ApplyGuardrail"],
                 resources=[
                     f"arn:{partition}:bedrock:"
@@ -224,28 +201,23 @@ class PaceComputeConstruct(Construct):
         # KB id / data-source id reach PACE only via `--context` today, so
         # by default KB_ID is "" and PACE's post-write ingestion trigger has
         # no target. That gap is tracked as its own issue (#60, with the
-        # `knowledge-base/*` scoping in #61) and is NOT fixed here — the fix
-        # is a cross-stack wiring change (pass kb_stack.knowledge_base_id
-        # into this construct), not a hardening tweak. Do not read the
-        # presence of these env vars as "ingestion is wired".
+        # `knowledge-base/*` scoping in #61) and is NOT fixed here. Do not
+        # read the presence of these env vars as "ingestion is wired".
         kb_id = scope.node.try_get_context("kb_id") or ""
         validated_data_source_id = (
             scope.node.try_get_context("validated_data_source_id") or ""
         )
         # StartIngestionJob is a Bedrock *Knowledge Base* API, so it is
         # gated on BOTH features.bedrock and features.knowledge_base (#94).
-        # features.bedrock alone is not enough: example-own-account sets
-        # bedrock: true with knowledge_base: false, and KnowledgeBaseStack
-        # requires both to provision anything — so that config was carrying
-        # StartIngestionJob on knowledge-base/* with no knowledge base in
-        # the account to ingest into. Mirrors the `kb_enabled` condition in
-        # knowledge_base.py; keep the two in step.
+        # Mirrors the `kb_enabled` condition in knowledge_base.py; keep the
+        # two in step.
         kb_enabled = (
             bedrock_enabled
             and config["features"].get("knowledge_base", False)
         )
+        ingestion_statements = []
         if kb_enabled:
-            pace_role.add_to_policy(iam.PolicyStatement(
+            ingestion_statements.append(iam.PolicyStatement(
                 actions=["bedrock:StartIngestionJob"],
                 resources=[
                     f"arn:{partition}:bedrock:"
@@ -253,36 +225,112 @@ class PaceComputeConstruct(Construct):
                 ],
             ))
 
-        # Two cross-Lambda async invokes in PACE:
-        #   - start-evaluation → process-evaluation (#95)
-        #   - approve-evaluation → process-approval (async-split #SPLIT)
-        # We can't use `fn.grant_invoke(caller)` because all PACE Lambdas share
-        # `pace_role`. Verified mechanism (synth probe, not folklore): a grant
-        # puts `Fn::GetAtt[<target>, Arn]` into the role's DefaultPolicy, and
-        # CDK's Function emits `DependsOn: [<Role>DefaultPolicy, <Role>]` on
-        # every function using that role — so DefaultPolicy → <target> →
-        # DefaultPolicy, a genuine CloudFormation circular dependency.
-        # CLAUDE.md gotcha #6. Each ARN is therefore string-built from the
-        # pinned physical name; because `function_name` is a literal
-        # (PACE_FN_PREFIX + suffix) the ARN is a plain string with no token, so
-        # nothing points back at the function resource and there is no cycle.
-        #
-        # Narrowed to the EXACT two invoke targets (not `function:Forge-Pace-*`):
-        # these are the only cross-Lambda calls in backend/pace (grep:
-        # InvokeCommand appears solely in functions/start-evaluation/handler.ts
-        # → PROCESS_EVALUATION_FUNCTION and functions/approve-evaluation/
-        # handler.ts → PROCESS_APPROVAL_FUNCTION). A wildcard would let all PACE
-        # Lambdas invoke each other — the same over-broad-IAM class as #105.
-        # Only the start-evaluation worker target is shared. The higher-risk
-        # process-approval target is granted solely to ApproveEvalFn below.
-        pace_role.add_to_policy(iam.PolicyStatement(
+        # Cross-Lambda async invokes. `fn.grant_invoke(caller)` would put a
+        # Fn::GetAtt of the target into the caller role's policy and create a
+        # CloudFormation cycle (CLAUDE.md gotcha #6), so each ARN is built
+        # from the pinned physical name instead. Exact targets only:
+        #   - StartEvalFn -> ProcessEvaluation (#95)
+        #   - ApproveEvalFn -> ProcessApproval (async-split #SPLIT), on its
+        #     own role below.
+        invoke_process_eval = iam.PolicyStatement(
             actions=["lambda:InvokeFunction"],
             resources=[
                 f"arn:{partition}:lambda:"
                 f"{scope.region}:{scope.account}"
                 f":function:{PROCESS_EVAL_FN_NAME}",
             ],
-        ))
+        )
+
+        basic_managed = [
+            iam.ManagedPolicy.from_aws_managed_policy_name(
+                "service-role/AWSLambdaBasicExecutionRole"
+            ),
+            iam.ManagedPolicy.from_aws_managed_policy_name(
+                "service-role/AWSLambdaVPCAccessExecutionRole"
+            ),
+        ]
+
+        def make_role(role_id, statements):
+            return iam.Role(
+                self, role_id,
+                assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"),
+                managed_policies=list(basic_managed),
+                inline_policies=(
+                    {"Access": iam.PolicyDocument(statements=statements)}
+                    if statements else None
+                ),
+            )
+
+        # No data access at all: unauthenticated health and config routes.
+        no_data_role = make_role("PaceNoDataRole", [])
+        # Read-only authenticated functions.
+        read_role = make_role("PaceReadRole", [ddb(ddb_read)])
+        # Authenticated functions that write DynamoDB (no delete).
+        write_role = make_role("PaceWriteRole", [ddb(ddb_write)])
+        # StartEvalFn: DynamoDB writes plus the ProcessEvaluation invoke.
+        start_eval_role = make_role(
+            "PaceStartEvalRole", [ddb(ddb_write), invoke_process_eval],
+        )
+        # DeleteEvalFn: the only role with DeleteItem. It also reads the
+        # evaluation status and writes the audit entry.
+        delete_eval_role = make_role(
+            "PaceDeleteEvalRole",
+            [ddb(ddb_read + ["dynamodb:PutItem", "dynamodb:DeleteItem"])],
+        )
+        # PresignedUrlFn: signs a PUT, so the role needs PutObject on the
+        # upload prefix only. No DynamoDB.
+        presign_role = make_role("PacePresignRole", [
+            iam.PolicyStatement(
+                actions=["s3:PutObject"],
+                resources=[f"{bucket_arn}/{upload_prefix}*"],
+            ),
+        ])
+        # ProcessEvalFn: DynamoDB writes, S3 read of policy documents,
+        # Bedrock.
+        process_eval_role = make_role("PaceProcessEvalRole", [
+            ddb(ddb_write),
+            iam.PolicyStatement(
+                actions=["s3:GetObject"],
+                resources=[f"{bucket_arn}/*"],
+            ),
+        ] + bedrock_statements)
+        # RemediateEvalFn: Bedrock only. The handler holds no DynamoDB or S3
+        # client (the approval worker passes it the gaps).
+        remediate_role = make_role("PaceRemediateRole", bedrock_statements)
+        # ProcessApprovalFn: DynamoDB writes, S3 publish to the validated
+        # prefix, Bedrock remediation, optional KB ingestion.
+        process_approval_role = make_role("PaceProcessApprovalRole", [
+            ddb(ddb_write),
+            iam.PolicyStatement(
+                actions=["s3:PutObject"],
+                resources=[f"{bucket_arn}/{validated_prefix}*"],
+            ),
+        ] + bedrock_statements + ingestion_statements)
+
+        function_roles = {
+            "HealthFn": no_data_role,
+            "ConfigFn": no_data_role,
+            "ListPoliciesFn": read_role,
+            "FrameworksFn": read_role,
+            "GetEvalStatusFn": read_role,
+            "GetEvalResultsFn": read_role,
+            "GetEvalReviewFn": read_role,
+            "GetAuditTrailFn": read_role,
+            "ListEvalsFn": read_role,
+            "ListAuditFn": read_role,
+            "EvalStatsFn": read_role,
+            "CreatePolicyFn": write_role,
+            "PatchFindingFn": write_role,
+            "SendBackEvalFn": write_role,
+            "OverrideVerdictFn": write_role,
+            "AddReviewNoteFn": write_role,
+            "StartEvalFn": start_eval_role,
+            "DeleteEvalFn": delete_eval_role,
+            "PresignedUrlFn": presign_role,
+            "ProcessEvalFn": process_eval_role,
+            "RemediateEvalFn": remediate_role,
+            "ProcessApprovalFn": process_approval_role,
+        }
 
         approval_invoker_role = iam.Role(
             self, "ApprovalInvokerRole",
@@ -322,9 +370,6 @@ class PaceComputeConstruct(Construct):
         )
 
         auth_cfg = config.get("auth", {})
-        hosted_ui_url = ""
-        if shared_stack.user_pool_domain is not None:
-            hosted_ui_url = shared_stack.user_pool_domain.base_url()
 
         env_vars = {
             "TABLE_NAME": table.table_name,
@@ -348,8 +393,7 @@ class PaceComputeConstruct(Construct):
             ),
             "USER_POOL_ID": shared_stack.user_pool.user_pool_id,
             "USER_POOL_CLIENT_ID": shared_stack.app_client.user_pool_client_id,
-            "AUTH_PROVIDER": auth_cfg.get("provider", "ldap"),
-            "HOSTED_UI_URL": hosted_ui_url,
+            "AUTH_PROVIDER": auth_cfg.get("provider", "cognito"),
         }
 
         # Fail synth if guardrails are advertised on but no ID resolved —
@@ -366,6 +410,8 @@ class PaceComputeConstruct(Construct):
                 "bedrock.guardrail_id for a bring-your-own guardrail."
             )
 
+        function_roles["ApproveEvalFn"] = approval_invoker_role
+
         self.functions = {}
 
         for (logical, suffix, dist_dir, timeout_s, memory_mb, _async) in (
@@ -379,11 +425,7 @@ class PaceComputeConstruct(Construct):
                 code=_lambda.Code.from_asset(
                     f"../backend/pace/dist/{dist_dir}",
                 ),
-                role=(
-                    approval_invoker_role
-                    if logical == "ApproveEvalFn"
-                    else pace_role
-                ),
+                role=function_roles[logical],
                 environment=env_vars,
                 timeout=Duration.seconds(timeout_s),
                 memory_size=memory_mb,

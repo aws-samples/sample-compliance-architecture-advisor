@@ -53,11 +53,20 @@ pricing:
 
 frontend:
   serve_method: cloudfront
-  # Empty allows only the built-in localhost development origin; it never
-  # emits a wildcard origin with credentials. Same-origin CloudFront calls work
-  # during bootstrap. The installer re-pins this to the distribution after it
-  # exists (see infra/installer/buildspec.yml).
+  # Empty means no CORS policy is emitted by either API, so browsers can
+  # only make same-origin calls (which is how the CloudFront paths work).
+  # Set this to the CloudFront DistributionUrl (no trailing slash) to allow
+  # that one origin cross-origin.
   allowed_origin: ""
+
+# Optional. Lambda log groups expire after this many days (allowed: 1, 7,
+# 14, 30, 60, 90, 180, 365). Defaults to 30 when omitted.
+logging:
+  lambda_log_retention_days: 30
+
+# data_protection is off in this config. For DynamoDB point-in-time
+# recovery, S3 versioning, S3 access logs and CloudFront access logs, see
+# infra/deployments/sandbox-hardened.yaml.
 
 waf:
   enabled: true

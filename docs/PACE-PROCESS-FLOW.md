@@ -1,4 +1,4 @@
-# PACE Process Flow — End to End
+# PACE Process Flow, End to End
 
 A 200-level walkthrough of how a service moves through PACE: a user picks a
 service, the AI assesses it (phase 1), a human reviewer dispositions the
@@ -46,11 +46,11 @@ flowchart TB
           <th style='padding:2px 8px;border-bottom:1px solid #fbbf24'>Verdict</th>
           <th style='padding:2px 8px;border-bottom:1px solid #fbbf24'>Service markdown</th>
         </tr>
-        <tr><td style='padding:2px 8px'><b>Confirm</b> (open)</td><td style='padding:2px 8px'>valid — keep &amp; remediate</td><td style='padding:2px 8px'><b>INCLUDED</b></td><td style='padding:2px 8px'><b>Published</b></td></tr>
+        <tr><td style='padding:2px 8px'><b>Confirm</b> (open)</td><td style='padding:2px 8px'>valid, keep &amp; remediate</td><td style='padding:2px 8px'><b>INCLUDED</b></td><td style='padding:2px 8px'><b>Published</b></td></tr>
         <tr><td style='padding:2px 8px'><b>Not Applicable</b></td><td style='padding:2px 8px'>out of scope here</td><td style='padding:2px 8px'>Excluded</td><td style='padding:2px 8px'>Not included</td></tr>
         <tr><td style='padding:2px 8px'><b>Accept Risk</b></td><td style='padding:2px 8px'>authorized, time-boxed tolerance; requirement unmet</td><td style='padding:2px 8px'><b>INCLUDED</b></td><td style='padding:2px 8px'><b>Published without remediation</b></td></tr>
         <tr><td style='padding:2px 8px'><b>Covered Elsewhere</b></td><td style='padding:2px 8px'>compensating control</td><td style='padding:2px 8px'>Excluded</td><td style='padding:2px 8px'>Not included</td></tr>
-        <tr><td style='padding:2px 8px'><b>Reject</b></td><td style='padding:2px 8px'>not real — removed from set</td><td style='padding:2px 8px'>Excluded</td><td style='padding:2px 8px'>Not included</td></tr>
+        <tr><td style='padding:2px 8px'><b>Reject</b></td><td style='padding:2px 8px'>not real, removed from set</td><td style='padding:2px 8px'>Excluded</td><td style='padding:2px 8px'>Not included</td></tr>
       </table>"]:::plain
     end
     class NOTE note
@@ -75,7 +75,7 @@ flowchart TB
     P2 -.- NOTE
 ```
 
-## Phase 2 — disposition reference
+## Phase 2, disposition reference
 
 Every phase-1 finding gets exactly one disposition during review. All five are
 preserved with a full audit trail. **Confirm (`open`)** and **Accept Risk
@@ -85,7 +85,7 @@ explicitly unmet requirement.
 
 | Disposition (button) | Stored as | What it means | Verdict | Service markdown |
 |---|---|---|---|---|
-| **Confirm** | `open` | The finding is valid — keep it open and remediate it | **Included** in verdict | **Published** to the service markdown |
+| **Confirm** | `open` | The finding is valid, keep it open and remediate it | **Included** in verdict | **Published** to the service markdown |
 | **Not Applicable** | `not_applicable` | Valid in general, but doesn't apply to this environment | Excluded from verdict | Not in the service markdown |
 | **Accept Risk** | `risk_accepted` | Valid and knowingly tolerated under recorded authority until a future expiry | **Included** because the requirement remains unmet | **Published** as an accepted, unmet gap without generated remediation |
 | **Covered Elsewhere** | `compensating_control` | Addressed by a compensating control elsewhere | Excluded from verdict | Not in the service markdown |

@@ -33,6 +33,7 @@ export function RemediationSection({ remediationSteps }: RemediationSectionProps
         </CardTitle>
       </CardHeader>
       <CardContent>
+        <p className="mb-3 text-xs text-amber-300">AI-generated, not reviewed. Review before use.</p>
         {sortedSteps.length === 0 ? (
           <p className="text-white/60">No remediation actions required.</p>
         ) : (

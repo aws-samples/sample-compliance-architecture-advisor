@@ -30,7 +30,7 @@ class KnowledgeBaseStack(cdk.Stack):
     it by name once `features.kb_index_ready` is set. This is deliberate
     and load-bearing — see the long note on `kb_index_ready` below. The
     short version: our network policy is private (AllowFromPublic:false,
-    SourceServices:[bedrock]) for SpringClean safety, and a private AOSS
+    SourceServices:[bedrock]) so the collection is never publicly reachable, and a private AOSS
     collection categorically refuses index-creation calls from any source
     that is not an admitted network principal. CloudFormation's
     AWS::OpenSearchServerless::Index handler signs with the cfn-exec role
@@ -257,11 +257,11 @@ class KnowledgeBaseStack(cdk.Stack):
             }),
         )
 
-        # No public access — SpringClean (internal account hygiene) strips
-        # AllowFromPublic:true from AOSS collections and replaces it with a
-        # dummy VPCE, breaking the KB. Service-based access lets Bedrock
-        # reach the collection without a public endpoint, which satisfies
-        # both SpringClean and the Knowledge Base integration.
+        # No public access. Account hygiene tooling commonly removes
+        # AllowFromPublic:true from AOSS network policies, which breaks the
+        # KB. Service-based access lets Bedrock reach the collection
+        # without a public endpoint, so the collection is never exposed and
+        # the Knowledge Base integration keeps working.
         network_policy = aoss.CfnSecurityPolicy(
             self, "KbNetworkPolicy",
             name="forge-kb-net",
@@ -344,7 +344,7 @@ class KnowledgeBaseStack(cdk.Stack):
         # We intentionally do NOT declare an
         # AWS::OpenSearchServerless::Index here. A private AOSS collection
         # (AllowFromPublic:false + SourceServices:[bedrock], above —
-        # unchanged, SpringClean-safe) rejects CloudFormation's Index
+        # unchanged) rejects CloudFormation's Index
         # handler with HTTP 401 network-policy-deny, because the cfn-exec
         # role is not an admitted network source (see the class
         # docstring). Ordering/dependency tweaks and data-access-policy

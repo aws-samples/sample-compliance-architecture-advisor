@@ -7,6 +7,7 @@ from aws_cdk import (
     CfnOutput,
 )
 from constructs import Construct
+from .constructs.http_api_hardening import harden_http_api
 from .constructs.pace_compute import PaceComputeConstruct
 
 
@@ -72,12 +73,14 @@ class PaceApiStack(cdk.Stack):
         allowed_origin = config.get("frontend", {}).get(
             "allowed_origin", "",
         )
-        cors_origins = [allowed_origin] if allowed_origin else ["*"]
-        api = apigw.HttpApi(
-            self, "PaceApi",
-            api_name="forge-pace-api",
-            cors_preflight=apigw.CorsPreflightOptions(
-                allow_origins=cors_origins,
+        api_kwargs = {"api_name": "forge-pace-api"}
+        # Same behavior as ArchitectApiStack: the public candidate uses
+        # same-origin CloudFront routing, so no CORS policy is emitted when no
+        # origin is configured (never a wildcard). With an origin configured,
+        # CORS is pinned to that single origin.
+        if allowed_origin:
+            api_kwargs["cors_preflight"] = apigw.CorsPreflightOptions(
+                allow_origins=[allowed_origin],
                 allow_methods=[
                     apigw.CorsHttpMethod.GET,
                     apigw.CorsHttpMethod.POST,
@@ -86,8 +89,13 @@ class PaceApiStack(cdk.Stack):
                     apigw.CorsHttpMethod.OPTIONS,
                 ],
                 allow_headers=["Content-Type", "Authorization"],
-            ),
-        )
+            )
+        api = apigw.HttpApi(self, "PaceApi", **api_kwargs)
+
+        # F12: the execute-api endpoint is reachable directly and bypasses the
+        # CloudFront WAF (an HTTP API cannot take a regional WAF). Stage
+        # throttling is the compensating control; access logs cover the stage.
+        harden_http_api(self, api, config)
 
         user_pool = shared_stack.user_pool
         app_client = shared_stack.app_client

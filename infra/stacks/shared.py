@@ -65,14 +65,18 @@ class SharedStack(cdk.Stack):
         # when the two are combined. Only enable it when we're destroying.
         auto_delete = not prod
 
-        # --- Data-protection baseline (#39/#124) ---
-        # PITR, versioning, SSL-enforcement, and access logging are
-        # standard NIST 800-171 / FedRAMP controls. On by default for
-        # prod-class configs; a data_protection block can override each,
-        # and data_protection.cmk: true provisions a customer-managed KMS
-        # key (with rotation) for the table + buckets in compliance
-        # partitions. Dev/own-account stays lean (AWS-managed keys, no
-        # PITR/logging) unless explicitly turned on.
+        # --- Data-protection baseline ---
+        # TLS-only bucket policies (aws:SecureTransport) are always on.
+        # The rest of the baseline is controlled by the data_protection
+        # block: when `data_protection.enabled` is true the stack adds
+        # DynamoDB point-in-time recovery, S3 versioning, S3 server access
+        # logs (to a dedicated log bucket) and CloudFront access logs.
+        # `data_protection.cmk: true` adds a customer-managed KMS key (with
+        # rotation) for the table and buckets. If `enabled` is not set it
+        # follows the config's Environment tag (on for `production`, off
+        # otherwise). The shipped sandbox and example-own-account configs
+        # leave it off. See deployments/sandbox-hardened.yaml for a config
+        # that turns it on.
         dp = config.get("data_protection", {})
         dp_enabled = dp.get("enabled", prod)
         use_cmk = dp.get("cmk", False)
@@ -110,9 +114,11 @@ class SharedStack(cdk.Stack):
                 removal_policy=stateful_removal,
                 auto_delete_objects=auto_delete,
                 block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+                # Deny non-TLS requests (aws:SecureTransport) on every
+                # bucket, whether or not data_protection is enabled.
+                enforce_ssl=True,
             )
             if dp_enabled:
-                kw["enforce_ssl"] = True
                 kw["versioned"] = True
                 if self.access_log_bucket is not None:
                     kw["server_access_logs_bucket"] = self.access_log_bucket
@@ -129,9 +135,8 @@ class SharedStack(cdk.Stack):
         # on an existing pool, and the live pool was created username-only
         # — so this MUST stay username-only or the stack update fails with
         # "Updates are not allowed for property - AliasAttributes". None of
-        # the auth providers need email as a sign-in alias: cognito uses
-        # admin-created usernames, ldap mints a username shadow, and
-        # identity-center federates via SAML attribute mapping.
+        # the sign-in flow needs email as a sign-in alias: users are
+        # admin-created with a username.
         self.user_pool = cognito.UserPool(
             self, "UserPool",
             user_pool_name="Forge-UserPool",
@@ -140,96 +145,21 @@ class SharedStack(cdk.Stack):
             removal_policy=stateful_removal,
         )
 
-        # Identity Center federation: register a SAML IdP on the pool and
-        # map its attributes onto Cognito. The IdP metadata comes from the
-        # Identity Center-created application (config.auth.saml_metadata_url
-        # or an inline metadata document).
-        supported_idps = [
-            cognito.UserPoolClientIdentityProvider.COGNITO,
-        ]
-        if provider == "identity-center":
-            saml_metadata_url = auth_cfg.get("saml_metadata_url", "")
-            saml_metadata_doc = auth_cfg.get("saml_metadata_document", "")
-            if saml_metadata_url:
-                metadata = cognito.UserPoolIdentityProviderSamlMetadata.url(
-                    saml_metadata_url
-                )
-            elif saml_metadata_doc:
-                metadata = cognito.UserPoolIdentityProviderSamlMetadata.file(
-                    saml_metadata_doc
-                )
-            else:
-                raise ValueError(
-                    "auth.provider=identity-center requires "
-                    "auth.saml_metadata_url or auth.saml_metadata_document"
-                )
-            self.saml_idp = cognito.UserPoolIdentityProviderSaml(
-                self, "IdentityCenterSaml",
-                user_pool=self.user_pool,
-                name="IdentityCenter",
-                metadata=metadata,
-                attribute_mapping=cognito.AttributeMapping(
-                    email=cognito.ProviderAttribute.other(
-                        "email"
-                    ),
-                ),
-            )
-            supported_idps.append(
-                cognito.UserPoolClientIdentityProvider.custom(
-                    "IdentityCenter"
-                )
-            )
-
-        # App client. For identity-center we add the OAuth code flow +
-        # callback URLs so the hosted UI can redirect back to the SPA.
-        client_kwargs = {
-            "user_pool_client_name": "Forge-AppClient",
-            "auth_flows": cognito.AuthFlow(admin_user_password=True),
-            "generate_secret": False,
-            "supported_identity_providers": supported_idps,
-        }
-        if provider == "identity-center":
-            callback_base = auth_cfg.get("callback_base_url", "")
-            callbacks = []
-            logouts = []
-            if callback_base:
-                base = callback_base.rstrip("/")
-                callbacks = [
-                    f"{base}/evaluate/auth/callback",
-                    f"{base}/architect/auth/callback",
-                ]
-                logouts = [f"{base}/evaluate/", f"{base}/architect/"]
-            client_kwargs["o_auth"] = cognito.OAuthSettings(
-                flows=cognito.OAuthFlows(authorization_code_grant=True),
-                scopes=[
-                    cognito.OAuthScope.OPENID,
-                    cognito.OAuthScope.EMAIL,
-                    cognito.OAuthScope.PROFILE,
-                ],
-                callback_urls=callbacks or None,
-                logout_urls=logouts or None,
-            )
-
+        # App client: Cognito user pool sign-in only. The auth_login Lambda
+        # uses the admin-user-password flow against this client.
         self.app_client = self.user_pool.add_client(
-            "AppClient", **client_kwargs,
+            "AppClient",
+            user_pool_client_name="Forge-AppClient",
+            auth_flows=cognito.AuthFlow(admin_user_password=True),
+            generate_secret=False,
+            supported_identity_providers=[
+                cognito.UserPoolClientIdentityProvider.COGNITO,
+            ],
         )
 
-        # Hosted-UI domain — required for the identity-center redirect
-        # flow. Domain prefix comes from config (must be globally unique).
+        # No hosted-UI domain is created. Kept as an attribute because the
+        # compute constructs read it and expect None.
         self.user_pool_domain = None
-        if provider == "identity-center":
-            domain_prefix = auth_cfg.get("hosted_ui_domain_prefix", "")
-            if not domain_prefix:
-                raise ValueError(
-                    "auth.provider=identity-center requires "
-                    "auth.hosted_ui_domain_prefix (globally unique)"
-                )
-            self.user_pool_domain = self.user_pool.add_domain(
-                "HostedUiDomain",
-                cognito_domain=cognito.CognitoDomainOptions(
-                    domain_prefix=domain_prefix,
-                ),
-            )
 
         # Groups for access control. Internal users land in forge-internal,
         # customer users in forge-customer.
@@ -247,8 +177,7 @@ class SharedStack(cdk.Stack):
             description="Customer users: Architect UI only",
             precedence=10,
         )
-        # PACE administrators — backed by the AD `pace` group via the
-        # auth_login Lambda's GROUP_MAP. Only members can sign in to PACE.
+        # PACE administrators. Only members can sign in to PACE.
         cognito.CfnUserPoolGroup(
             self, "PaceAdminGroup",
             user_pool_id=self.user_pool.user_pool_id,
@@ -262,10 +191,8 @@ class SharedStack(cdk.Stack):
         # merely runs evaluations). The review/adjudication and approval
         # handlers enforce membership in THIS group server-side against the
         # verified JWT claims, and separation of duties keeps the sole
-        # runner from self-approving. Optionally AD-backed via the
-        # auth_login Lambda's GROUP_MAP (config `auth.reviewer_group`); when
-        # that AD group is not configured the Cognito group still EXISTS, so
-        # a cognito-provider deployment can assign it to a reviewer manually.
+        # runner from self-approving. Assign it to
+        # reviewers manually (console or CLI).
         cognito.CfnUserPoolGroup(
             self, "PaceReviewerGroup",
             user_pool_id=self.user_pool.user_pool_id,
@@ -299,9 +226,13 @@ class SharedStack(cdk.Stack):
             billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
             removal_policy=stateful_removal,
             deletion_protection=prod,
-            # PITR for the audit + compliance data (#39). CMK encryption
+            # PITR for the audit + compliance data (data_protection). CMK encryption
             # when data_protection.cmk is set, else AWS-owned keys.
-            point_in_time_recovery=dp_enabled,
+            point_in_time_recovery_specification=(
+                dynamodb.PointInTimeRecoverySpecification(
+                    point_in_time_recovery_enabled=dp_enabled,
+                )
+            ),
             encryption=(
                 dynamodb.TableEncryption.CUSTOMER_MANAGED
                 if self.data_key is not None
@@ -462,12 +393,3 @@ class SharedStack(cdk.Stack):
         CfnOutput(
             self, "CfnBucketName", value=self.cfn_bucket.bucket_name,
         )
-        # Hosted-UI base URL for the identity-center redirect flow. Empty
-        # for other providers. The deploy script reads this into the SPA
-        # build (VITE_HOSTED_UI_URL) so the "Sign in with SSO" button
-        # knows where to go.
-        if self.user_pool_domain is not None:
-            CfnOutput(
-                self, "HostedUiUrl",
-                value=self.user_pool_domain.base_url(),
-            )
