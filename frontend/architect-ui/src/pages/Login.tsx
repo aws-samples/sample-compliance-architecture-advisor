@@ -45,7 +45,7 @@ export default function Login({ onLogin }: { onLogin: (user: string) => void }) 
           <div className="form-group">
             <label>Username</label>
             <input type="text" value={username} onChange={e => setUsername(e.target.value)}
-              placeholder="AD username" required autoFocus />
+              placeholder="Username" required autoFocus />
           </div>
           <div className="form-group">
             <label>Password</label>
