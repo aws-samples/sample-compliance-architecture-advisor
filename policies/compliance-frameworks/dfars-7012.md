@@ -102,8 +102,14 @@ The clock starts when the contractor **discovers** the incident
 
 When DoD requests forensic access:
 
-- Provision a **read-only IAM role** in the forensics account with
-  a trust policy scoped to a DoD-issued external account ID.
+- Provision a **read-only IAM role** in the forensics account. Do not
+  trust an external account ID by itself. Limit the trust policy principal
+  to the specific DoD IAM role ARN or ARNs provided through the authorized
+  incident-response process, and require a unique `sts:ExternalId`
+  condition value agreed through a separate channel. Where the DoD access
+  process supports it, also require `sts:SourceIdentity` so each assumed-role
+  session is attributable in CloudTrail. Rotate or remove the trust and the
+  external ID when the access window closes.
 - Grant access to: the snapshot bucket, the CloudTrail Lake event
   data store for the impact window, and the affected resource
   configurations from AWS Config.
