@@ -9,20 +9,18 @@ import DOMPurify from 'dompurify'
  * workload description, so a crafted description can steer the diagram
  * into script-bearing markup. mermaid's securityLevel:'strict' is the
  * first line of defense; this is the second: strip scripts, inline event
- * handlers, and foreignObject-smuggled <script> while preserving the SVG
- * shapes/text/filters a real diagram needs.
+ * handlers and any HTML, while preserving the SVG shapes, text and filters
+ * a real diagram needs.
  *
- * Mermaid 11 renders node/edge labels as HTML inside <foreignObject>
- * (htmlLabels defaults to true, even under securityLevel:'strict'). The
- * svg-only profile disallows foreignObject AND lists it in FORBID_CONTENTS,
- * so DOMPurify would delete every label along with the element, leaving
- * empty boxes. We therefore add the `html` profile and re-allow
- * foreignObject so the label markup survives. DOMPurify still strips
- * <script> and inline on* handlers by default, so the XSS defense holds.
+ * Mermaid is initialized with htmlLabels:false (see ViewArchitecture.tsx),
+ * so node and edge labels are SVG <text>/<tspan> and the diagram needs no
+ * HTML. This sanitizer therefore uses the SVG-only profiles. It does not
+ * allow <foreignObject> or HTML elements, which closes the HTML-in-SVG
+ * path that DOMPurify 3.5 also no longer treats as an HTML integration
+ * point.
  */
 export function sanitizeSvg(svg: string): string {
   return DOMPurify.sanitize(svg, {
-    USE_PROFILES: { svg: true, svgFilters: true, html: true },
-    ADD_TAGS: ['foreignObject'],
+    USE_PROFILES: { svg: true, svgFilters: true },
   })
 }

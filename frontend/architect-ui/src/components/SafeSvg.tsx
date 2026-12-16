@@ -13,7 +13,7 @@ type SafeSvgProps = {
  * The caller sanitizes the SVG with DOMPurify before it reaches this
  * component. Parsing the sanitized text into DOM nodes and appending the
  * resulting SVG element keeps scripts and inline event handlers out of the
- * page while preserving the rendered diagram and its foreignObject labels.
+ * page while preserving the rendered diagram and its SVG text labels.
  */
 export default function SafeSvg({
   svg,

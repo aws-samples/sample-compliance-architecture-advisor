@@ -12,11 +12,19 @@ import SafeSvg from '../components/SafeSvg'
 const ExportPdfButton = lazy(() => import('../components/ExportPdfButton'))
 
 // securityLevel:'strict' keeps mermaid from emitting inline event
-// handlers / <script>/<foreignObject> from diagram source. The
-// diagram text is LLM-generated from an untrusted customer workload
-// description, so we also DOMPurify the rendered SVG before injecting
-// it (see renderDiagram), defense in depth against a stored-XSS path.
-mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' })
+// handlers / <script> from diagram source. htmlLabels:false makes
+// mermaid draw node and edge labels as SVG <text> instead of HTML
+// inside <foreignObject>, so the rendered SVG contains no HTML at all.
+// The diagram text is LLM-generated from an untrusted customer workload
+// description, so we also DOMPurify the rendered SVG with an SVG-only
+// profile before injecting it (see sanitizeSvg), defense in depth
+// against a stored-XSS path.
+mermaid.initialize({
+  startOnLoad: false,
+  theme: 'dark',
+  securityLevel: 'strict',
+  htmlLabels: false,
+})
 
 // The process_workload prompt asks the model for six numbered sections.
 // The stored `architecture` markdown holds all of them; we split it into the
