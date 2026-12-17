@@ -89,6 +89,10 @@ class SharedStack(cdk.Stack):
                 enable_key_rotation=True,
                 removal_policy=stateful_removal,
             )
+            # Stable alias used only to scope the optional installer's seed
+            # permissions after this key is created. Stack names are fixed, so
+            # only one FORGE data key exists per account and Region.
+            self.data_key.add_alias("alias/forge-data-key")
 
         # Dedicated access-log bucket for the data buckets (server access
         # logs can't point at a bucket that's itself SSE-KMS, so this one
@@ -346,10 +350,11 @@ class SharedStack(cdk.Stack):
                 ),
             )
 
-            # Contextual grounding can only act by blocking — there is no
-            # detect-only action for it — so we only attach it in enforce
-            # mode. In monitor mode we leave it off rather than have it
-            # silently blocking while everything else observes.
+            # The Bedrock API can report contextual-grounding findings with
+            # action NONE, but ArchitectIQ does not send the grounding source
+            # and query that this check needs. This sample therefore attaches
+            # the filter only in explicit enforce mode; monitor mode covers the
+            # content, prompt-attack and sensitive-information filters above.
             if not monitor:
                 guardrail_kwargs["contextual_grounding_policy_config"] = (
                     bedrock.CfnGuardrail.ContextualGroundingPolicyConfigProperty(

@@ -2,9 +2,11 @@
 
 A 200-level walkthrough of how a service moves through PACE: a user picks a
 service, the AI assesses it (phase 1), a human reviewer dispositions the
-findings (phase 2) with a full audit trail kept in the database. Confirmed and
-accepted-risk findings remain in the verdict and published service markdown;
-only confirmed findings receive generated remediation.
+findings and approves the evaluation (phase 2), with a full audit trail kept in
+the database. Publication waits for that approval. Only after it does PACE
+generate remediation, and only for confirmed findings; a confirmed finding can
+still be published without a generated fix. Confirmed and accepted-risk
+findings remain in the verdict and published service markdown.
 
 ## Flow
 
@@ -22,10 +24,10 @@ flowchart TB
     P1["🤖 PHASE 1 · ASSESSMENT<br/>evaluates the service against all frameworks"]:::stage
     DB1[("Database<br/>phase-1 results stored")]:::store
 
-    P2["🧑‍⚖️ PHASE 2 · REVIEW<br/>dispositions each phase-1 finding"]:::human
+    P2["🧑‍⚖️ PHASE 2 · REVIEW<br/>dispositions each phase-1 finding,<br/>then approves the evaluation"]:::human
     DB2[("Database<br/>dispositions + full audit trail")]:::store
 
-    POST["⚙️ POST PHASE 2 · PUBLISH<br/>OPEN + RISK_ACCEPTED items &rarr; service markdown"]:::stage
+    POST["⚙️ AFTER APPROVAL · REMEDIATE + PUBLISH<br/>AI remediation for confirmed findings, then<br/>OPEN + RISK_ACCEPTED items &rarr; service markdown"]:::stage
     MD[("Service markdown file<br/>validated-services/service.md")]:::store
     AIQ["🏛️ ArchitectIQ<br/>uses the service markdown as input"]:::kb
 
@@ -64,10 +66,10 @@ flowchart TB
           <th style='padding:2px 8px;border-bottom:1px solid #5eead4'>Does what</th>
         </tr>
         <tr><td style='padding:2px 8px'>👤 <b>Architect</b></td><td style='padding:2px 8px'><code>forge-pace-admin</code></td><td style='padding:2px 8px'>chooses the service; runs the phase-1 evaluation</td></tr>
-        <tr><td style='padding:2px 8px'>🤖 <b>AI model</b></td><td style='padding:2px 8px'>Bedrock (system)</td><td style='padding:2px 8px'>assesses (phase 1) and generates remediation (post-phase 2)</td></tr>
+        <tr><td style='padding:2px 8px'>🤖 <b>AI model</b></td><td style='padding:2px 8px'>Bedrock (system)</td><td style='padding:2px 8px'>assesses (phase 1) and generates remediation (after approval)</td></tr>
         <tr><td style='padding:2px 8px'>🧑‍⚖️ <b>Reviewer</b></td><td style='padding:2px 8px'><code>forge-pace-reviewer</code></td><td style='padding:2px 8px'>dispositions findings &amp; approves · must differ from the runner (SoD)</td></tr>
-        <tr><td style='padding:2px 8px'>⚙️ <b>System</b></td><td style='padding:2px 8px'>PACE publish worker</td><td style='padding:2px 8px'>remediates open findings; publishes all counted unmet requirements</td></tr>
-        <tr><td style='padding:2px 8px'>🏛️ <b>Customer</b></td><td style='padding:2px 8px'><code>forge-internal</code> (AIQ)</td><td style='padding:2px 8px'>consumes the service markdown via ArchitectIQ</td></tr>
+        <tr><td style='padding:2px 8px'>⚙️ <b>System</b></td><td style='padding:2px 8px'>PACE publish worker</td><td style='padding:2px 8px'>after approval, requests remediation for open findings; publishes all counted unmet requirements</td></tr>
+        <tr><td style='padding:2px 8px'>🏛️ <b>Customer</b></td><td style='padding:2px 8px'><code>forge-customer</code> (AIQ)</td><td style='padding:2px 8px'>consumes the service markdown via ArchitectIQ</td></tr>
       </table>"]:::plain
     end
     class ROLES roles
@@ -80,8 +82,11 @@ flowchart TB
 Every phase-1 finding gets exactly one disposition during review. All five are
 preserved with a full audit trail. **Confirm (`open`)** and **Accept Risk
 (`risk_accepted`)** remain in verdict math and flow into the published service
-markdown. Only Confirm receives generated remediation; Accept Risk remains an
-explicitly unmet requirement.
+markdown. Remediation is generated only after the reviewer approves the
+evaluation, and only Confirm findings are sent for it. Not every Confirm finding
+gets a generated fix: one can be published without a snippet, and a snippet that
+fails the deny-list screen is replaced with a note. Accept Risk remains an
+explicitly unmet requirement with no generated remediation.
 
 | Disposition (button) | Stored as | What it means | Verdict | Service markdown |
 |---|---|---|---|---|
@@ -93,8 +98,9 @@ explicitly unmet requirement.
 
 ## The one-line takeaway
 
-**Confirm** and **Accept Risk** remain in the compliance verdict and reach the
-service markdown. Confirm receives remediation. Accept Risk requires a
+**Confirm** and **Accept Risk** remain in the compliance verdict, and both reach
+the service markdown when the approved evaluation is published. Only Confirm
+findings are sent for generated remediation. Accept Risk requires a
 justification, authority reference, and future expiry, and remains visibly
 noncompliant without generated remediation. Not Applicable, Covered Elsewhere,
 and Reject are retained in review/audit evidence but excluded from grounding.

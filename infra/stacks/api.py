@@ -14,7 +14,6 @@ from aws_cdk import (
 from constructs import Construct
 from .constructs.auth import AuthConstruct
 from .constructs.compute import ComputeConstruct
-from .constructs.key_grants import grant_data_key
 from .constructs.http_api_hardening import (
     DEFAULT_LOGIN_BURST_LIMIT,
     DEFAULT_LOGIN_RATE_LIMIT,
@@ -115,7 +114,6 @@ class ArchitectApiStack(cdk.Stack):
         get_fn = compute.get_fn
         list_fn = compute.list_fn
         cfn_fn = compute.cfn_fn
-        grant_data_key(self, shared_stack)
 
         allowed_origin = config.get("frontend", {}).get("allowed_origin", "")
 

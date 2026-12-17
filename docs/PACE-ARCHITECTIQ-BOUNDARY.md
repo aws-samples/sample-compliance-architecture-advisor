@@ -15,7 +15,7 @@ flowchart TB
     P0["Architect at /evaluate<br/>Cognito group: forge-pace-admin"]:::human
     P1["1. Upload frameworks<br/>NO AI"]:::pace
     P2["2. AI: Claude Sonnet 4.6<br/>Converse, direct invoke<br/>verdict per framework"]:::pace
-    P3["3. Validate + publish<br/>NO AI - Zod schema gate"]:::pace
+    P3["3. Validate, review, publish<br/>Zod schema gate, reviewer approval,<br/>then AI remediation and publish"]:::pace
     P0 --> P1 --> P2 --> P3
   end
 
@@ -31,13 +31,13 @@ flowchart TB
     A0["Customer at /architect<br/>Cognito group: forge-customer"]:::human
     A1["5. Describe workload<br/>NO AI"]:::iq
     A2["6. AI: Bedrock Agent + RAG<br/>architecture, compliance,<br/>diagram, cost"]:::iq
-    A3["7. Post-checks<br/>NO AI - approved list,<br/>grounding, cost parse"]:::iq
+    A3["7. Post-checks<br/>approved list, cost parse (no AI)<br/>optional guardrail check (records only)"]:::iq
     A4["8. AI: Claude<br/>CloudFormation template"]:::iq
     A5["9. Human authorizes<br/>NO AI"]:::human
     A0 --> A1 --> A2 --> A3 --> A4 --> A5
   end
 
-  P3 -->|"writes + triggers ingestion"| B1
+  P3 -->|"writes after approval"| B1
   B2 -->|"retrieved at query time"| A2
 
   style PACE fill:#0f172a,stroke:#f59e0b,stroke-width:4px,color:#fff7ed
@@ -60,22 +60,24 @@ The only arrow crossing a border is the S3 write and the retrieval that follows 
 | **Auth group** | `forge-pace-admin` (runner) / `forge-pace-reviewer` (adjudication and approval) | `forge-customer` (customers) / `forge-internal` (internal architects) |
 | **Lambda runtime** | TypeScript, Node 22 | Python 3.12 |
 | **AI pattern** | Bedrock **Converse API**, direct invoke, full policy text in-request | Bedrock **Agent + RAG**, retrieval from the knowledge base |
-| **Output gate** | **Zod schema** - rejects uncited or malformed findings | **Code post-checks** - approved-services cross-check, grounding score, cost parser |
+| **Output gate** | **Zod schema** - rejects uncited or malformed findings, then reviewer approval before publication | **Code post-checks** - approved-services cross-check and cost parser, plus the optional guardrail check, which records its result only |
 | **CFN stack** | `ForgePaceAPI` | `ForgeArchitectAPI` |
 | **DynamoDB keys** | `EVALUATION#`, `POLICY#`, `AUDIT#` | `REQ#` |
-| **Produces** | Validated service assessments | Architectures, cost estimates, CFN templates |
+| **Produces** | Reviewer-approved service assessments | Draft architectures, cost estimates, and CFN templates to review |
 
 **Shared platform** (`ForgeShared`, `ForgeKnowledgeBase`, `ForgeFrontend`): Cognito user pool,
-the DynamoDB table, S3 buckets, the Bedrock Guardrail, the knowledge base and OpenSearch
-Serverless collection, CloudFront, and one HTTP API that routes `/api/pace/*` and
-`/api/architect/*` by path.
+the DynamoDB table, S3 buckets, the optional Bedrock Guardrail (off by default), the optional
+knowledge base and OpenSearch Serverless collection, and CloudFront, which routes
+`/api/pace/*` and `/api/architect/*` by path to the two HTTP APIs.
 
 ---
 
 ## The boundary, precisely
 
-- **PACE writes, and triggers.** `publishValidatedService` puts `validated-services/{slug}.md`
-  and calls `StartIngestionJob`. PACE does not know ArchitectIQ exists.
+- **PACE writes, and can trigger.** After a reviewer approves an evaluation,
+  `publishValidatedService` puts `validated-services/{slug}.md`. It calls `StartIngestionJob`
+  only when PACE is deployed with the Knowledge Base and data-source IDs. PACE does not know
+  ArchitectIQ exists.
 - **The knowledge base transforms.** Shared infrastructure chunks, embeds, and indexes.
   Neither product owns this step.
 - **ArchitectIQ only reads, and only through retrieval.** Its agent gets vectors back from
@@ -88,7 +90,8 @@ Serverless collection, CloudFront, and one HTTP API that routes `/api/pace/*` an
 ## Two caveats worth knowing
 
 1. **The data-layer border is softer than the logical one.** `requests_table` is an alias for
-   the same single DynamoDB table (`infra/stacks/shared.py:299`), and both execution roles are
+   the same single DynamoDB table (`self.requests_table = self.table` in
+   `infra/stacks/shared.py`), and both execution roles are
    granted table-wide access. PACE and ArchitectIQ records are separated by key prefix and
    convention, not by IAM. Fine for a single-tenant customer deployment; worth tightening
    before anything multi-tenant.

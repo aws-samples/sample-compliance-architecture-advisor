@@ -8,7 +8,7 @@
 
 ## Executive Summary
 
-**F**ramework-**O**ptimized **R**eference **G**eneration **E**ngine turns compliance evaluation from a slow manual bottleneck into an AI-accelerated capability, then feeds that validated compliance intelligence directly into customer-facing architecture recommendations. FORGE consists of two components: **PACE** and **ArchitectIQ**. Internal architects use PACE to evaluate any AWS service against every applicable compliance framework at once; customers use ArchitectIQ to describe a workload in plain language and receive a reference architecture with compliance considerations to review, grounded in those same frameworks, with a diagram and a generated CloudFormation template.
+**F**ramework-**O**ptimized **R**eference **G**eneration **E**ngine turns compliance evaluation from a slow manual bottleneck into an AI-accelerated capability, then makes the reviewer-approved results available to customer-facing architecture recommendations. FORGE consists of two components: **PACE** and **ArchitectIQ**. Internal architects use PACE to evaluate any AWS service against every applicable compliance framework at once; customers use ArchitectIQ to describe a workload in plain language and receive a draft reference architecture with compliance considerations, a diagram, and a generated CloudFormation template, all to review before use. When the optional Knowledge Base is enabled, ArchitectIQ grounds the draft in those same frameworks and in the approved PACE assessments.
 
 FORGE runs serverless inside the customer's own AWS account, so sensitive compliance documentation never leaves their environment.
 
@@ -41,7 +41,7 @@ graph TB
     subgraph AI["Amazon Bedrock, Claude Sonnet 4.6"]
         Converse["Converse API<br/>(PACE evaluation)"]
         Agent["Bedrock Agent + RAG<br/>(ArchitectIQ)"]
-        Guard["Bedrock Guardrail"]
+        Guard["Bedrock Guardrail<br/>(optional, off by default)"]
     end
 
     subgraph Data["Shared data layer"]
@@ -54,11 +54,11 @@ graph TB
     ArchUI --> ArchAPI
     PaceAPI --> Converse
     ArchAPI --> Agent
-    Converse --> Guard
-    Agent --> Guard
+    Converse -.-> Guard
+    ArchAPI -.-> Guard
 
-    PaceAPI -->|"validated-services/{slug}.md"| S3P
-    S3P -->|StartIngestionJob| KB
+    PaceAPI -->|"after reviewer approval:<br/>validated-services/{slug}.md"| S3P
+    S3P -->|"StartIngestionJob (optional)"| KB
     KB -->|RAG retrieval| Agent
 
     PaceAPI --> DDB
@@ -68,7 +68,7 @@ graph TB
     style KB fill:#f5b400,color:#0b1f3a
 ```
 
-PACE writes each validated assessment to S3, which re-syncs the Bedrock Knowledge Base, which ArchitectIQ retrieves via RAG. Customer recommendations are therefore grounded in compliance work that actually happened, not in the model's general knowledge.
+After a reviewer approves an evaluation, PACE writes the adjudicated assessment to the `validated-services/` prefix in S3. When the optional Knowledge Base is enabled, that prefix is one of its data sources, and ArchitectIQ retrieves the synced assessments through RAG, so its recommendations draw on reviewed compliance work instead of the model's general knowledge. PACE starts the ingestion job itself only when it is deployed with the Knowledge Base and data-source IDs (the `kb_id` and `validated_data_source_id` CDK context values). Otherwise, sync the data source after each publication. In the default `sandbox` configuration the Knowledge Base is off, so ArchitectIQ is not grounded in PACE output.
 
 | Layer          | PACE                                                                        | ArchitectIQ            |
 | -------------- | --------------------------------------------------------------------------- | ---------------------- |
@@ -79,10 +79,10 @@ PACE writes each validated assessment to S3, which re-syncs the Bedrock Knowledg
 
 What each side produces:
 
-- PACE → an AI-generated per-framework assessment containing cited gaps and strengths. A distinct reviewer adjudicates every finding, records justifications and risk decisions, and approves the result. Only then does PACE generate remediation snippets for confirmed open findings, publish the adjusted posture, and make it eligible for ArchitectIQ grounding. The immutable original, adjusted result, and audit trail remain available for export.
+- PACE → an AI-generated per-framework assessment containing cited gaps and strengths. A distinct reviewer adjudicates every finding, records justifications and risk decisions, and approves the result. Only then does PACE generate remediation snippets for confirmed open findings, publish the adjusted posture, and make it eligible for ArchitectIQ grounding. Not every finding receives a snippet: a confirmed finding can be published without one, and a snippet that fails the deny-list screen is replaced with a note. The original AI snapshot, the adjusted result, and the audit trail remain available for export.
 
 **Accepted risk remains noncompliant.** `Accept Risk` records an authorized, time-boxed decision to tolerate an unmet requirement; it requires a justification, authority reference, and future expiry. The finding remains in verdict math and in the published gap set. A mitigatable accepted risk stays conditionally approved, and an accepted non-mitigatable high or critical finding stays not approved. PACE does not generate remediation for an accepted-risk finding because the reviewer explicitly chose to tolerate rather than remediate it.
-- ArchitectIQ → a reference architecture with per-service compliance considerations to review, architecture diagram, cost estimates (optionally reflecting the customer's real Savings Plans via Cost Explorer), and one-click CloudFormation. Exports to PDF.
+- ArchitectIQ → a reference architecture with per-service compliance considerations to review, architecture diagram, cost estimates (optionally reflecting the customer's real Savings Plans via Cost Explorer), and a generated draft CloudFormation template to review and test before deployment. Exports to PDF, with an "AI-generated, review before use" notice in the footer of every page.
 
 The public sample uses the supplied Cognito-only `sandbox` configuration. It creates no VPC, directory, or external identity-provider dependency.
 
@@ -114,11 +114,11 @@ scripts/deploy.sh sandbox
 scripts/seed-pace-policies.sh
 ```
 
-The `sandbox` configuration uses Cognito users and creates no VPC or Active Directory dependency. It leaves `knowledge_base: false`, so it does not create the OpenSearch Serverless vector-store floor. ArchitectIQ deploys in an ungrounded mode until an operator deliberately enables the Knowledge Base. Follow [the Cognito runner/reviewer setup](docs/AUTH.md#cognito-clean-account-setup) before running an evaluation.
+The `sandbox` configuration uses Cognito users and creates no VPC or Active Directory dependency. It leaves `knowledge_base: false`, so it does not create the OpenSearch Serverless vector-store floor. ArchitectIQ calls the configured Bedrock model directly in an ungrounded draft mode and marks policy, compliance, export-control, and pricing claims `UNVERIFIED`; it does not invoke a placeholder Agent. Enable the Knowledge Base when recommendations must retrieve the policy corpus. Follow [the Cognito runner/reviewer setup](docs/AUTH.md#cognito-clean-account-setup) before running an evaluation.
 
 For an unattended in-account build, `scripts/install-sandbox.sh` deploys the `ForgeInstaller` CodeBuild workflow. Run it without `--seed` for an empty installation, or with `--seed` only when you explicitly want the fictional demonstration dataset.
 
-**The installer role has effective administrator rights.** The CodeBuild role created by `ForgeInstaller` can assume the CDK bootstrap roles for the default qualifier (the deploy, file-publishing, and lookup roles). The CloudFormation execution role that those roles use carries administrator permissions in a default bootstrap, so the installer runs with effective administrator rights in the account even though its own policy names only the bootstrap roles. Read `infra/stacks/installer.py` before you run it. For any account you care about, either bootstrap CDK with a custom, narrower execution policy (`cdk bootstrap --cloudformation-execution-policies <policy-arn>`) or delete the `ForgeInstaller` stack after the install finishes. Deleting it removes the CodeBuild project and role and does not remove the FORGE application stacks.
+**The installer role has effective administrator rights.** The CodeBuild role created by `ForgeInstaller` can assume the CDK bootstrap roles for the default qualifier (the deploy, file-publishing, image-publishing, and lookup roles). The CloudFormation execution role that those roles use carries administrator permissions in a default bootstrap, so the installer runs with effective administrator rights in the account even though its own policy names only the bootstrap roles. Read `infra/stacks/installer.py` before you run it. For any account you care about, either bootstrap CDK with a custom, narrower execution policy (`cdk bootstrap --cloudformation-execution-policies <policy-arn>`) or delete the `ForgeInstaller` stack after the install finishes. Deleting it removes the CodeBuild project and role and does not remove the FORGE application stacks.
 
 ## ROI Framework
 
@@ -128,12 +128,12 @@ The core value driver is analyst time reclaimed on a task that repeats indefinit
 | ------------------------------------------ | ----------------------------------------- | ------------------------------------------------------- | -------------------------------------------------- |
 | Evaluate one service, all frameworks       | Manual analyst review                     | Generated by the AI-assisted evaluation workflow        | **Shorter cycle time (not measured here)**         |
 | Re-evaluate after a framework update       | Repeat the full manual review             | Re-run the evaluation                                   | **Continuous compliance instead of point-in-time** |
-| Produce a customer architecture            | Manual design + compliance back-and-forth | Generated, pre-validated, with CFN                      | **Fewer review cycles, less rework**               |
+| Produce a customer architecture            | Manual design + compliance back-and-forth | Generated draft with CloudFormation, to review          | **Fewer review cycles, less rework (not measured here)** |
 | Implement a control shared by 3 frameworks | Often built three times                   | `frameworkOverlap` identifies one shared implementation | **Deduplicated remediation effort**                |
 
 **Value drivers beyond raw speed:**
 
-1. **Risk reduction.** Recommendations are grounded in validated assessments rather than recall, and gaps arrive classified as *mitigatable* vs. *hard stop* so teams stop treating fixable configuration issues as blockers.
+1. **Risk reduction.** With the Knowledge Base enabled, recommendations are grounded in reviewer-approved assessments rather than recall, and gaps arrive classified as *mitigatable* vs. *hard stop* so teams stop treating fixable configuration issues as blockers.
 2. **Scarce expertise, leveraged.** Senior compliance architects are constrained. PACE automates the process and ArchitectIQ serves the findings to every customer conversation thereafter.
 3. **A built-in business case.** Every evaluation emits ROI analysis (remediation cost, risk reduction, productivity gains, time to value) and estimated savings/complexity, so a finding arrives ready for a budget owner, not just an engineer.
 4. **Faster, safer cloud adoption.** The bottleneck moves off the critical path for regulated workloads.
@@ -146,8 +146,8 @@ The public candidate deploys the supplied Cognito-only configuration into the ad
 
 Additionally:
 
-- Optional Bedrock Guardrails with content and sensitive-information filters. **Guardrails are off by default.** The shipped `sandbox` and `example-own-account` configurations set `features.bedrock_guardrails: false`, so no guardrail is created and none is applied. When you set `features.bedrock_guardrails: true` and redeploy, `ForgeShared` creates one guardrail that PACE and ArchitectIQ both call, in **monitor mode**: filters detect and record findings but do not block or anonymize anything. To enforce, also set `bedrock.guardrail_mode: "enforce"` in the deployment YAML and redeploy. Enforce mode blocks content-filter and prompt-attack matches, anonymizes the listed PII types, and attaches the contextual grounding check (thresholds come from `bedrock.grounding_threshold` and `bedrock.relevance_threshold`). Test enforce mode against your own policy documents and workloads before you rely on it.
-- RAG grounding in validated assessments, with anything ungroundable marked **`UNVERIFIED`** rather than asserted.
+- Optional Bedrock Guardrails with content and sensitive-information filters. **Guardrails are off by default.** The shipped `sandbox` and `example-own-account` configurations set `features.bedrock_guardrails: false`, so no guardrail is created and none is applied. The `sandbox-hardened.yaml` example turns the guardrail on in monitor mode. When you set `features.bedrock_guardrails: true` and redeploy, `ForgeShared` creates one guardrail in **monitor mode**. PACE attaches it to its Bedrock calls, and ArchitectIQ checks each finished recommendation with it. In monitor mode the filters take no action, so nothing is blocked or anonymized. Enforce mode is never automatic: set `bedrock.guardrail_mode: "enforce"` in the deployment YAML and redeploy. In enforce mode, a content-filter or prompt-attack match blocks the PACE call and fails that evaluation or remediation run, the listed PII types are anonymized, and the guardrail adds contextual grounding and relevance filters (thresholds come from `bedrock.grounding_threshold` and `bedrock.relevance_threshold`). In either mode ArchitectIQ only records the guardrail result with the request. It does not block or change the recommendation, and it does not send the retrieved sources that a contextual grounding check needs. Test enforce mode against your own policy documents and workloads before you rely on it.
+- With the optional Knowledge Base enabled, RAG grounding in reviewer-approved assessments. The ArchitectIQ prompt tells the model to mark anything it cannot ground as **`UNVERIFIED`** rather than assert it. That is an instruction to the model, not a check, so a reviewer still has to verify the output.
 - Zod schema validation on model output - a malformed response fails loudly instead of persisting silently.
 - Per-framework verdicts rather than one collapsed score, so "approved under FedRAMP High, conditionally approved under CMMC L3" stays expressible.
 - Human in the loop - PACE is a tool for architects, not a replacement for them; assessments are reviewed before they become the grounding corpus.
@@ -156,14 +156,14 @@ Application security:
 
 - Server-side RBAC on the API: API Gateway validates Cognito JWTs, and Lambda handlers enforce runner/reviewer actions from verified group claims
 - Separate `forge-pace-admin` runner and `forge-pace-reviewer` adjudicator roles, including a runner-cannot-self-approve gate
-- Transactional dispositions, review-state changes, and immutable audit events with optimistic concurrency
+- Transactional dispositions and review-state changes with optimistic concurrency
 - Cognito JWT authentication with administrator-created users; tokens are not persisted to localStorage
 - LLM-generated Mermaid SVG is sanitized, closing a stored-XSS path from untrusted workload descriptions
 - WAF rate limiting on the CloudFront distribution (see the direct-endpoint note below)
-- CORS: when `frontend.allowed_origin` is empty, neither API sends a CORS policy and the browser applications call the APIs same-origin through CloudFront. Once the CloudFront distribution domain is known, the origin is pinned to that domain. Neither API allows a wildcard origin.
+- CORS: `frontend.allowed_origin` is empty in the shipped configurations. While it is empty, neither HTTP API has a CORS configuration, the PACE handlers return no CORS headers, and the ArchitectIQ handlers send an empty `Access-Control-Allow-Origin` value, so no cross-origin browser request is allowed. The browser applications call the APIs same-origin through CloudFront. There is no wildcard or `localhost` fallback. To allow one cross-origin caller, set `frontend.allowed_origin` to that exact origin, such as the CloudFront distribution URL without a trailing slash, and redeploy. Both APIs then allow only that origin.
 - Encryption at rest (S3, DynamoDB, OpenSearch) and TLS in transit throughout
 - Retained stateful resources with deletion protection in production configs
-- Audit trail in DynamoDB (who evaluated what, and when)
+- Audit trail in DynamoDB (who evaluated what, and when). PACE application code writes audit events and the original AI snapshot as append-only items and refuses to update or delete them. IAM does not enforce this: the PACE writer roles have `dynamodb:UpdateItem` on the whole table, and the evaluation-delete role has `dynamodb:DeleteItem` on it. The sample keeps no write-protected copy of the trail. The stronger controls it has are the reviewer's audit-trail export, which you can archive outside FORGE, and DynamoDB point-in-time recovery, which `data_protection.enabled` turns on.
 
 ### API exposure and sign-in hardening
 
@@ -221,7 +221,7 @@ Check these items before and after deletion:
 
 ### PACE - compliance evaluation
 
-![PACE dashboard](docs/screenshots/PACE-dash.png)The PACE workspace rolls up every validated service by verdict and lists the pre-loaded defense frameworks (CMMC 2.0, DFARS 252.204-7012, NIST SP 800-171, ITAR, FedRAMP High) that evaluations run against.
+![PACE dashboard](docs/screenshots/PACE-dash.png)The PACE workspace rolls up every evaluated service by verdict and lists the pre-loaded defense frameworks (CMMC 2.0, DFARS 252.204-7012, NIST SP 800-171, ITAR, FedRAMP High) that evaluations run against.
 
 ![PACE evaluation results](docs/screenshots/PACE-eval.png)An evaluation of AWS S3 breaks down per framework - here CMMC Level 3 gaps tagged by severity and mitigability, each with a policy citation and an expandable remediation, alongside the strengths S3 already satisfies.
 
@@ -229,7 +229,7 @@ Check these items before and after deletion:
 
 ![ArchitectIQ workload submission](docs/screenshots/ArchitectIQ-workload.png)A customer describes a regulated workload in plain language and submits it for analysis.
 
-![ArchitectIQ architecture output](docs/screenshots/ArchitectIQ-eval.png)ArchitectIQ returns the generated architecture diagram with tabs for the written description, CFN parameters, compliance check, and cost estimate, plus one-click CloudFormation generation.
+![ArchitectIQ architecture output](docs/screenshots/ArchitectIQ-eval.png)ArchitectIQ returns the generated architecture diagram with tabs for the written description, CFN parameters, compliance check, and cost estimate, plus a button that generates a draft CloudFormation template to review and test before deployment.
 
 To stand up your own instance, follow the [Implementation Guide](#implementation-guide) above.
 

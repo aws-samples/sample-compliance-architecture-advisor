@@ -6,10 +6,10 @@
 #   3. Build PACE UI + Architect UI (vite, with Cognito env vars)
 #   4. Upload built UIs + landing page to the FrontendBucket
 #
-# Usage: scripts/deploy.sh [config]   (default: commercial)
+# Usage: scripts/deploy.sh [config]   (default: sandbox)
 set -euo pipefail
 
-CONFIG="${1:-commercial}"
+CONFIG="${1:-sandbox}"
 # CONFIG comes from argv and is used two ways: as a `cdk --context` value
 # and to build the path infra/deployments/<CONFIG>.yaml. Constrain it to a
 # safe charset so it cannot traverse directories or smuggle syntax into a

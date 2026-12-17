@@ -5,6 +5,11 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from .key_grants import (
+    grant_data_key_decrypt,
+    grant_data_key_encrypt_decrypt,
+)
+
 # Pinned physical Lambda names (#105). Only the two functions that are the
 # target of a lambda:InvokeFunction call need them, so their ARNs can be
 # built as strings inside lambda_role's policy without creating a
@@ -48,10 +53,10 @@ class ComputeConstruct(Construct):
             and config["features"].get("bedrock_guardrails", False)
         )
         # Agent IDs come from the KB stack once it provisions the Bedrock
-        # Agent. They stay "PLACEHOLDER" when the KB isn't deployed (e.g.
-        # iso partition), which keeps ArchitectIQ deployable — invoke_agent
-        # simply has no agent to call. A context override still wins, for
-        # pointing a Lambda-only redeploy at a pre-existing agent.
+        # Agent. They stay "PLACEHOLDER" when the KB is not deployed. In that
+        # case process_workload uses Converse with MODEL_ID instead of calling
+        # InvokeAgent. A context override still wins when a Lambda-only
+        # redeploy points at a pre-existing agent.
         agent_id = (
             scope.node.try_get_context("agent_id")
             or getattr(kb_stack, "agent_id", None)
@@ -65,44 +70,25 @@ class ComputeConstruct(Construct):
 
         self.requests_table = requests_table
 
-        # Lambda execution role
+        # Writer role used by submit_workload and generate_cfn. It can write
+        # the request table and generated-template bucket. Read-only request
+        # handlers get a separate role below.
         app_access_statements = [
             iam.PolicyStatement(
                 actions=[
                     "dynamodb:PutItem",
                     "dynamodb:GetItem",
                     "dynamodb:UpdateItem",
-                    # list_requests queries the GSI1 index to
-                    # list requests chronologically.
-                    # dynamodb:Scan was dropped (#105): no
-                    # handler on this role scans — list_requests
-                    # uses table.query on GSI1, get_architecture
-                    # and generate_cfn use get_item, and
-                    # submit_workload uses put_item.
                     "dynamodb:Query",
                 ],
-                # Query on a GSI needs the index ARN in
-                # addition to the base table ARN.
                 resources=[
                     self.requests_table.table_arn,
-                    f"{self.requests_table.table_arn}"
-                    f"/index/*",
+                    f"{self.requests_table.table_arn}/index/*",
                 ],
             ),
             iam.PolicyStatement(
                 actions=["s3:PutObject", "s3:GetObject"],
-                resources=[
-                    f"{shared_stack.cfn_bucket.bucket_arn}/*"
-                ],
-            ),
-            # Read-only on the policy bucket so process_workload
-            # can load approved-services.md for the programmatic
-            # approved-services cross-check (#118).
-            iam.PolicyStatement(
-                actions=["s3:GetObject"],
-                resources=[
-                    f"{shared_stack.policy_bucket.bucket_arn}/*"
-                ],
+                resources=[f"{shared_stack.cfn_bucket.bucket_arn}/*"],
             ),
         ]
 
@@ -144,6 +130,30 @@ class ComputeConstruct(Construct):
                 "AppAccess": iam.PolicyDocument(
                     statements=app_access_statements,
                 ),
+            },
+        )
+
+        read_role = iam.Role(
+            self, "ReadLambdaRole",
+            assumed_by=iam.ServicePrincipal("lambda.amazonaws.com"),
+            managed_policies=[
+                iam.ManagedPolicy.from_aws_managed_policy_name(
+                    "service-role/AWSLambdaBasicExecutionRole"
+                ),
+                iam.ManagedPolicy.from_aws_managed_policy_name(
+                    "service-role/AWSLambdaVPCAccessExecutionRole"
+                ),
+            ],
+            inline_policies={
+                "ReadAccess": iam.PolicyDocument(statements=[
+                    iam.PolicyStatement(
+                        actions=["dynamodb:GetItem", "dynamodb:Query"],
+                        resources=[
+                            self.requests_table.table_arn,
+                            f"{self.requests_table.table_arn}/index/*",
+                        ],
+                    ),
+                ]),
             },
         )
 
@@ -215,15 +225,30 @@ class ComputeConstruct(Construct):
                 ],
                 resources=[self.requests_table.table_arn],
             ),
+            # process_workload loads the approved-services fixture for its
+            # programmatic service check. This grant was previously attached
+            # to the shared writer role, which process_workload does not use.
+            iam.PolicyStatement(
+                actions=["s3:GetObject"],
+                resources=[f"{shared_stack.policy_bucket.bucket_arn}/*"],
+            ),
         ]
 
-        # Both Bedrock grants are gated on features.bedrock (#94).
-        # InvokeAgent is process_workload's only Bedrock call path; the
-        # guardrail grant additionally requires bedrock_guardrails, which
-        # is what guardrails_enabled already folds in. Previously both were
-        # unconditional, so iso (features.bedrock: false) still shipped
-        # bedrock:InvokeAgent + bedrock:ApplyGuardrail on this role.
+        # Bedrock grants are gated on features.bedrock (#94). With a
+        # Knowledge Base, process_workload invokes the one Agent alias. The
+        # shipped sandbox leaves the KB off, so process_workload falls back to
+        # Converse on MODEL_ID and needs InvokeModel as well.
         if bedrock_enabled:
+            process_access_statements.append(
+                iam.PolicyStatement(
+                    actions=["bedrock:InvokeModel"],
+                    resources=[
+                        f"arn:{partition}:bedrock:*::foundation-model/*",
+                        f"arn:{partition}:bedrock:{scope.region}:"
+                        f"{scope.account}:inference-profile/*",
+                    ],
+                )
+            )
             # Scoped to the ONE alias this role invokes, not agent-alias/*
             # (#105 names this wildcard explicitly). The alias ARN shape is
             # agent-alias/{agentId}/{aliasId}; both ids are already in scope
@@ -275,6 +300,15 @@ class ComputeConstruct(Construct):
             },
         )
 
+        # Data CMK (data_protection.cmk), sized to each role's data access
+        # (see key_grants.py). GetArchitecture/ListRequests only read the
+        # request table. The writer and process roles update the table or
+        # write generated objects, so they need encrypt/decrypt.
+        grant_data_key_decrypt(shared_stack, read_role)
+        grant_data_key_encrypt_decrypt(
+            shared_stack, lambda_role, process_role,
+        )
+
         self.process_fn = _lambda.Function(
             self, "ProcessWorkloadFn",
             # Explicit physical name (#105). submit_workload's invoke
@@ -319,7 +353,7 @@ class ComputeConstruct(Construct):
             code=_lambda.Code.from_asset(
                 "../backend/architect/get_architecture"
             ),
-            role=lambda_role,
+            role=read_role,
             environment=env_vars,
             timeout=Duration.seconds(30),
             memory_size=256,
@@ -332,7 +366,7 @@ class ComputeConstruct(Construct):
             runtime=_lambda.Runtime.PYTHON_3_12,
             handler="index.handler",
             code=_lambda.Code.from_asset("../backend/architect/list_requests"),
-            role=lambda_role,
+            role=read_role,
             environment=env_vars,
             timeout=Duration.seconds(30),
             memory_size=256,

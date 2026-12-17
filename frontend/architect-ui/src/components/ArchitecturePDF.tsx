@@ -94,7 +94,10 @@ export function ArchitecturePDF({ workloadName, customerName, createdAt, archite
 
         {renderMarkdown(architecture)}
 
-        <Text style={styles.footer} fixed>FORGE · ArchitectIQ: Reference Architecture Recommendation</Text>
+        {/* Repeats on every page, like the PACE PDF footer notice. */}
+        <Text style={styles.footer} fixed>
+          FORGE · ArchitectIQ: Reference Architecture Recommendation | AI-generated, review before use
+        </Text>
       </Page>
     </Document>
   )

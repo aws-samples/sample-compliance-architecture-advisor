@@ -7,7 +7,8 @@ controls we have not turned on yet.
 
 **The one-sentence version:** the AI never supplies the ground truth. Humans upload the
 compliance frameworks, the AI is *required by schema* to cite them, and deterministic
-code rejects output that fails validation or names an unapproved service.
+code rejects output that fails validation and flags any service that is not on the
+approved list.
 
 ---
 
@@ -30,23 +31,23 @@ flowchart TB
   G2["Guardrails: 5 separately scoped corpora.<br/>Agent must answer UNVERIFIED when a requirement<br/>is not in the KB. Data-source wiring pinned<br/>by an infrastructure test."]:::guard
 
   S3["STEP 3: PACE compliance evaluation<br/>AI: Claude Sonnet 4.6, Converse API<br/>Full policy text passed in-request<br/>Temperature 0.3"]:::ai
-  R3["Risk: fabricated control IDs, invalid<br/>remediation code, wrong verdict,<br/>truncated output, prompt injection<br/>from an uploaded document."]:::risk
-  G3["Guardrails: cite-or-fail prompt rule + citation is a<br/>required schema field. Zod validation with 3 re-prompts.<br/>Truncation retried, partial output never saved.<br/>Untrusted docs fenced and sanitized, regression-tested.<br/>Bedrock Guardrail: prompt attack, PII, harmful content."]:::guard
+  R3["Risk: fabricated control IDs, wrong<br/>verdict, truncated output, prompt<br/>injection from an uploaded document."]:::risk
+  G3["Guardrails: cite-or-fail prompt rule + citation is a<br/>required schema field. Zod validation with 3 re-prompts.<br/>Truncation retried, partial output never saved.<br/>Untrusted docs fenced and sanitized, regression-tested.<br/>Optional Bedrock Guardrail: off by default, monitor-only<br/>when enabled, blocks only in explicit enforce mode."]:::guard
 
-  S4["STEP 4: Validate, publish, record<br/>DETERMINISTIC, no AI<br/>Schema-checked result to DynamoDB,<br/>assessment to S3, KB re-ingest"]:::det
-  R4["Risk: unreviewed AI output becomes<br/>the ground truth that later<br/>customer answers cite."]:::risk
-  G4["Guardrails: publication happens only after a distinct<br/>reviewer approves. Every published assessment carries<br/>provenance and an audit trail.<br/>Idempotency guards block conflicting versions."]:::guard
+  S4["STEP 4: Review, remediate, publish<br/>HUMAN approval, then AI: Claude Sonnet 4.6<br/>Reviewer approves, then fixes are generated<br/>for confirmed findings, assessment to S3"]:::ai
+  R4["Risk: unreviewed AI output becomes<br/>the ground truth that later<br/>customer answers cite. Generated<br/>fixes get no second human review."]:::risk
+  G4["Guardrails: publication happens only after a distinct<br/>reviewer approves. Fixes are generated after approval,<br/>deny-list screened, and labeled not reviewed.<br/>Every published assessment carries provenance and<br/>an audit trail. Idempotency guards block conflicting versions."]:::guard
 
   S5["STEP 5: ArchitectIQ recommendation<br/>AI: Bedrock Agent + RAG<br/>Retrieves frameworks, approved services,<br/>PACE assessments, pricing"]:::ai
   R5["Risk: recommends an unapproved service,<br/>invents pricing, cites a control that<br/>does not exist, follows instructions<br/>hidden in customer input."]:::risk
-  G5["Guardrails: approved-services-only + cite-every-claim<br/>instruction, PLUS a programmatic cross-check of<br/>recommended services against the approved catalog.<br/>Customer input fenced. Cost totals parsed, not trusted.<br/>Contextual grounding score in enforce mode."]:::guard
+  G5["Guardrails: approved-services-only + cite-every-claim<br/>instruction, PLUS a programmatic cross-check of<br/>recommended services against the approved catalog.<br/>Customer input fenced. Cost totals parsed, not trusted.<br/>Optional guardrail check, off by default, records its result only."]:::guard
 
-  S6["STEP 6: CloudFormation generation<br/>AI: Claude Sonnet 4.6<br/>Turns the approved architecture<br/>into a deployable template"]:::ai
+  S6["STEP 6: CloudFormation generation<br/>AI: Claude Sonnet 4.6<br/>Turns the generated architecture<br/>into a draft template for review"]:::ai
   R6["Risk: plausible but invalid YAML,<br/>truncated template, resources the<br/>architecture never specified."]:::risk
   G6["Guardrails: truncation rejected outright. Output must<br/>begin with AWSTemplateFormatVersion or it fails.<br/>Template is a download for human review.<br/>FORGE never deploys it."]:::guard
 
   S7["STEP 7: Human decision<br/>HUMAN, no AI<br/>Architect or customer reviews<br/>citations, then acts"]:::human
-  G7["Guardrails: every claim renders with its policy citation<br/>on screen and in the exported PDF. Audit log is<br/>queryable. Evaluations can be deleted and re-run.<br/>FORGE recommends, a human authorizes."]:::guard
+  G7["Guardrails: every PACE finding renders with its required<br/>policy citation on screen and in the exported PDF.<br/>ArchitectIQ citations come from the model and need checking.<br/>Audit log is queryable. Evaluations can be deleted and re-run.<br/>FORGE recommends, a human authorizes."]:::guard
 
   S1 --> S2 --> S3 --> S4 --> S5 --> S6 --> S7
   S1 -.- R1
@@ -93,9 +94,10 @@ Amazon Titan Text Embeddings V2 vectorizes policy chunks into OpenSearch Serverl
 
 The highest-stakes AI step: it produces the compliance verdicts.
 
-- **How it goes wrong:** invented control numbers, remediation code that looks right but
-  is not valid, a verdict that is too harsh or too lenient, output cut off mid-JSON, or a
-  malicious uploaded policy document trying to redirect the model.
+- **How it goes wrong:** invented control numbers, a verdict that is too harsh or too
+  lenient, output cut off mid-JSON, or a malicious uploaded policy document trying to
+  redirect the model. This step produces findings only. Remediation code is generated
+  later, after approval (Step 4).
 - **Controls, in order of strength:**
   1. **Grounded by construction.** The full text of every loaded policy is in the request.
      The model analyzes documents in front of it, not training recall.
@@ -110,25 +112,38 @@ The highest-stakes AI step: it produces the compliance verdicts.
   5. **Prompt-injection fencing.** Uploaded text is wrapped in explicit data delimiters and
      any text forging those delimiters is stripped. The system prompt is the only source of
      instructions. Covered by a dedicated regression test.
-  6. **Bedrock Guardrail** at HIGH strength on prompt attack, PII, and harmful content.
+  6. **Optional Bedrock Guardrail.** It is off by default. When an operator enables it,
+     it starts in monitor mode: its HIGH-strength prompt-attack, harmful-content, and PII
+     filters take no action, so nothing is blocked or anonymized. It blocks or anonymizes
+     only after an operator explicitly sets enforce mode. See
+     [What is not turned on in the sample](#what-is-not-turned-on-in-the-sample).
   7. **Determinism.** Temperature 0.3, so repeat runs converge instead of drifting.
   8. **Conservative verdict ladder.** A red "not approved" requires a written reason why no
-     configuration can fix it. Anything fixable is amber with working remediation code.
-     That is why the demo board reads 8 amber and 1 red: the design discourages both false
-     greens and lazy reds.
+     configuration can fix it. Anything fixable is amber. That is why the demo board reads
+     8 amber and 1 red: the design discourages both false greens and lazy reds. Suggested
+     fixes for amber findings are generated only after a reviewer approves the evaluation.
   9. **Self-flagging.** Unsure of an API action name, the model marks the item `UNVERIFIED`
      rather than asserting it.
 
-### Step 4: Validate, publish, record (no AI)
+### Step 4: Review, remediate, publish (human approval, then AI: Claude Sonnet 4.6)
 
-Deterministic code writes the schema-checked result to DynamoDB. Publication to the
-knowledge base is gated by human review: a reviewer in the `forge-pace-reviewer` group must
-adjudicate every finding, resolve follow-up flags, and approve the evaluation, and the
-approver cannot be the person who ran it. Only after approval does the PACE approval worker
-generate remediation for confirmed open findings, render the adjudicated markdown
-assessment to S3, and trigger knowledge-base re-ingestion. If remediation fails, nothing is
-published. See `backend/pace/src/lib/approval.ts`.
+Deterministic code writes the schema-checked result to DynamoDB and leaves the evaluation
+in `pending_review`. Nothing is published at this point. Publication is gated by human
+review: a reviewer in the `forge-pace-reviewer` group must adjudicate every finding,
+resolve follow-up flags, and approve the evaluation, and the approver cannot be the person
+who ran it. Only after approval does the PACE approval worker ask the model for remediation
+for the confirmed open findings, screen each generated snippet against a deny-list, render
+the adjudicated markdown assessment to S3, and start knowledge-base ingestion when PACE has
+the Knowledge Base IDs. If remediation fails, nothing is published. See
+`backend/pace/src/lib/approval.ts`.
 
+- **How it goes wrong:** generated remediation code can look right but be invalid or
+  unsafe, and it is published without a second human review. Not every finding gets a
+  generated fix: accepted-risk findings get none, a confirmed finding can be published
+  without one, and a snippet that fails the deny-list is replaced with a note.
+- **Controls:** the same schema validation, re-prompt, and truncation handling as Step 3,
+  the deny-list screen, and an "AI-generated, not reviewed" label on generated fixes in the
+  PACE UI, the PACE PDF, and the published assessment.
 - Every published assessment carries provenance in its header: service, frameworks,
   **who** evaluated it, and **when**. Any downstream customer answer traces to a named
   architect and a date.
@@ -138,9 +153,9 @@ published. See `backend/pace/src/lib/approval.ts`.
 
 ### Step 5: ArchitectIQ customer recommendation (AI: Bedrock Agent + RAG)
 
-The agent retrieves from the knowledge base, which by now includes PACE's validated
-assessments, and produces an architecture, a compliance table, a diagram, and a cost
-estimate.
+When the optional knowledge base is enabled, the agent retrieves from it, including the
+reviewer-approved PACE assessments that have been synced, and produces an architecture, a
+compliance table, a diagram, and a cost estimate.
 
 - **How it goes wrong:** recommending a service the organization has not approved, quoting
   a price that is not in the pricing document, citing a control that does not exist, or
@@ -154,8 +169,12 @@ estimate.
   3. **Cite-every-claim and say-`UNVERIFIED`** for both compliance and pricing.
   4. **Customer input fenced and sanitized** the same way policy documents are, blocking
      "ignore previous instructions" style attacks.
-  5. **Bedrock Guardrail contextual grounding check** scores whether the answer is
-     supported by retrieved sources (see open items below).
+  5. **Optional guardrail check on the output.** It is off by default. When the guardrail
+     is enabled, ArchitectIQ passes the first 5,000 characters of the recommendation to
+     `ApplyGuardrail` and stores the returned action and assessment count with the request.
+     It does not block or change the recommendation in either mode. It also does not pass
+     the retrieved sources or the query that a contextual grounding check needs, and FORGE
+     stores no grounding score (see open items below).
   6. **Cost figures parsed, not trusted.** A dedicated parser distinguishes a genuine
      monthly total from a per-unit hourly rate, so the headline cost cannot be an hourly
      rate mislabeled as monthly.
@@ -172,8 +191,12 @@ estimate.
 
 ### Step 7: Human decision (no AI)
 
-- Every gap, strength, and compliance claim renders with its policy citation on screen and
-  in the exported PDF, so a reviewer can check the AI against the source.
+- Every PACE gap and strength renders with its required policy citation on screen and in
+  the exported PDF, so a reviewer can check the AI against the source. ArchitectIQ is told
+  to cite a policy for every compliance claim, but nothing enforces that, so check its
+  citations against the source as well. The PACE and
+  ArchitectIQ PDF exports carry an "AI-generated, review before use" notice in the footer
+  of every page.
 - The audit log is queryable. Evaluations can be deleted and re-run.
 - **FORGE produces recommendations, not authorizations.** A human accepts the risk.
 
@@ -186,8 +209,8 @@ estimate.
 | Customer-deployed, single-tenant | Policy docs and workload descriptions never leave the customer's AWS account |
 | Bedrock does not train on inputs | No customer compliance posture leaks into a shared model |
 | Temperature 0.3 on every generation | The same service does not get a different verdict each run |
-| Nothing unvalidated is persisted | Schema failure, truncation, or a guardrail block surfaces as a visible failure, never a quiet wrong answer |
-| Every claim carries a citation | A human can audit the AI output instead of re-deriving the work |
+| Nothing unvalidated is persisted | Schema failure, truncation, or (in enforce mode) a PACE guardrail block surfaces as a visible failure, never a quiet wrong answer |
+| Every PACE finding carries a citation | A human can audit the AI output instead of re-deriving the work |
 | Full audit trail | Who evaluated what, against which policy docs, when |
 | Deployment pattern | Cognito-only deployment into the adopter's AWS account |
 
@@ -195,19 +218,27 @@ estimate.
 
 ## What is not turned on in the sample
 
-1. **The Bedrock Guardrail is off by default.** The shipped `sandbox` configuration sets
-   `features.bedrock_guardrails: false`, so no guardrail resource exists. When you set it to
-   `true`, the guardrail is created in monitor mode (`bedrock.guardrail_mode: "monitor"` is
-   the default). Monitor mode detects and reports prompt attacks, PII, and harmful content
-   but does not block or redact. Setting `bedrock.guardrail_mode: "enforce"` and redeploying
-   switches the filters to block or anonymize.
-2. **Contextual grounding enforcement is only active in enforce mode.** Bedrock's grounding
-   filter can only act by blocking, so in monitor mode it is intentionally not attached.
-   Without enforce mode, the grounding defense is prompt-level plus the programmatic
-   approved-services cross-check, not a numeric grounding threshold.
-3. **The unapproved-service flag and the grounding score are computed, stored, and returned
-   by the API but not yet rendered in the UI.** The machine check runs and lands in the
-   record; it does not yet raise a visible banner for the customer.
+1. **The Bedrock Guardrail is optional and off by default.** The shipped `sandbox`
+   configuration sets `features.bedrock_guardrails: false`, so no guardrail resource exists.
+   When you set it to `true`, the guardrail is created in monitor mode
+   (`bedrock.guardrail_mode: "monitor"` is the default). In monitor mode the prompt-attack,
+   harmful-content, and PII filters take no action, so nothing is blocked, masked, or
+   anonymized. Amazon Bedrock reports what the filters detected in the guardrail trace or
+   the `ApplyGuardrail` response. ArchitectIQ stores the guardrail action and assessment
+   count with each request, and PACE does not request or store the trace. Enforce mode is
+   never automatic. Setting `bedrock.guardrail_mode: "enforce"` and redeploying makes the
+   filters block or anonymize on PACE's Bedrock calls. ArchitectIQ still only records the
+   result.
+2. **No contextual grounding check runs against the retrieved sources.** FORGE attaches the
+   contextual grounding and relevance filters to the guardrail only in enforce mode. Even
+   then, ArchitectIQ's `ApplyGuardrail` call sends only the recommendation text. Amazon
+   Bedrock needs a grounding source, a query, and the content to guard to run a
+   [contextual grounding check](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-contextual-grounding-check.html),
+   and FORGE stores no grounding score. The grounding defense today is prompt-level plus
+   the programmatic approved-services cross-check, not a numeric grounding threshold.
+3. **The unapproved-service flag and the optional guardrail result are computed, stored,
+   and returned by the API but not yet rendered in the UI.** The machine check runs and
+   lands in the record. It does not yet raise a visible banner for the customer.
 4. **Reviewer notification and assignment are not implemented.** Any member of the
    `forge-pace-reviewer` group can adjudicate any evaluation.
 5. **Two verdict rules coexist.** The on-screen verdict uses the mitigatable-versus-hard-stop
@@ -224,8 +255,9 @@ security review, testing, and hardening.
 ## Talking points
 
 - **AI is used at five points, and we can name all five:** embedding, compliance
-  evaluation, architecture recommendation, template generation, and the grounding check
-  itself. Everything else in the pipeline is deterministic code or a human.
+  evaluation, remediation after approval, architecture recommendation, and template
+  generation. The optional guardrail adds model-based filters only when an operator turns
+  it on. Everything else in the pipeline is deterministic code or a human.
 - **The AI never supplies the ground truth.** Humans upload the frameworks. The model maps
   a service to controls that already exist, and cites them.
 - **Citation is a schema requirement, not a request.** An uncited finding fails validation
@@ -233,10 +265,12 @@ security review, testing, and hardening.
 - **Prose instructions are backed by code.** "Only recommend approved services" is an
   instruction to the model **and** a programmatic cross-check on its output, because
   instructions alone are not a control.
-- **Failures are loud, not silent.** Schema failure, truncation, and guardrail blocks all
-  surface as a failed run. The system prefers "no answer" to "a plausible wrong answer."
+- **Failures are loud, not silent.** Schema failure, truncation, and, in enforce mode, PACE
+  guardrail blocks all surface as a failed run. The system prefers "no answer" to "a
+  plausible wrong answer."
 - **Output is a recommendation with a paper trail, not an authorization.** Every assessment
-  names the architect and date; every template is a reviewed download.
-- **This is a sample for evaluation only.** Turning guardrails to enforce mode, surfacing
-  the unapproved-service and grounding flags in the UI, and adding your own accuracy testing
-  are examples of work an adopter would need before considering production use.
+  names the architect and date; every template is a download for human review.
+- **This is a sample for evaluation only.** Turning the guardrail on and switching it to
+  enforce mode, passing retrieved sources to a grounding check, surfacing the
+  unapproved-service flag in the UI, and adding your own accuracy testing are examples of
+  work an adopter would need before considering production use.

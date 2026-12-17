@@ -35,8 +35,10 @@ class _StripCloudFrontFunctionTags:
 
 app = cdk.App()
 
-# Load deployment config: cdk deploy --context config=commercial
-config_name = app.node.try_get_context("config") or "commercial"
+# Load deployment config: `--context config=<name>` reads
+# deployments/<name>.yaml. Without it the sandbox config is used, the same
+# default as scripts/deploy.sh and the installer.
+config_name = app.node.try_get_context("config") or "sandbox"
 config_path = os.path.join(
     os.path.dirname(__file__), "deployments", f"{config_name}.yaml",
 )
@@ -170,8 +172,14 @@ if os.environ.get("CDK_NAG") == "1":
             "ARNs, the table index/* ARN, and S3 object ARNs limited to a "
             "bucket or key prefix (policies/user-uploaded/*, "
             "validated-services/*). Each PACE Lambda has its own role with "
-            "only the actions its handler uses. See inline comments in "
-            "pace_compute.py and compute.py."},
+            "only the actions its handler uses. With data_protection.cmk "
+            "on, writer and presigner roles also get kms:GenerateDataKey* "
+            "and kms:ReEncrypt* from the encrypt/decrypt grant, on the data "
+            "key ARN only; read-only roles get kms:Decrypt and roles without "
+            "data access get no key grant (key_grants.py). The optional "
+            "installer seed grant uses key/* only with the "
+            "kms:ResourceAliases condition fixed to alias/forge-data-key. "
+            "See inline comments in pace_compute.py and compute.py."},
         {"id": "AwsSolutions-S1", "reason":
             "S3 server access logging is created only when data_protection is "
             "enabled. The shipped sandbox config leaves it off, so this sample "

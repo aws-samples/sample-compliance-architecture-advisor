@@ -63,6 +63,10 @@ _ASSET_EXCLUDES = [
 # without a circular dependency on the project resource.
 _PROJECT_NAME = "forge-installer"
 _DEFAULT_QUALIFIER = "hnb659fds"
+# Name of the CDK bootstrap stack that `cdk bootstrap` in the buildspec
+# reads. The buildspec does not pass --toolkit-stack-name, so this is the
+# CDK default.
+_TOOLKIT_STACK_NAME = "CDKToolkit"
 
 
 class InstallerStack(cdk.Stack):
@@ -158,11 +162,12 @@ class InstallerStack(cdk.Stack):
                 )
             ],
         ))
+        forge_stacks_arn = (
+            f"arn:{self.partition}:cloudformation:{self.region}:"
+            f"{self.account}:stack/Forge*/*"
+        )
         forge_stack_resources = [
-            (
-                f"arn:{self.partition}:cloudformation:{self.region}:"
-                f"{self.account}:stack/Forge*/*"
-            ),
+            forge_stacks_arn,
             (
                 f"arn:{self.partition}:cloudformation:{self.region}:"
                 f"{self.account}:changeSet/*"
@@ -184,6 +189,12 @@ class InstallerStack(cdk.Stack):
             ],
             resources=forge_stack_resources,
         ))
+        # Read-only CloudFormation calls the build makes with its own
+        # credentials. The post-build steps read Forge stack outputs and
+        # resources, and `cdk bootstrap` in the buildspec reads the bootstrap
+        # stack (DescribeStacks, GetTemplate) to confirm it is current. Every
+        # action here is authorized against a stack ARN, so the statement
+        # names the Forge stacks and the bootstrap stack and nothing else.
         build_role.add_to_policy(iam.PolicyStatement(
             sid="CloudFormationInspect",
             actions=[
@@ -192,12 +203,28 @@ class InstallerStack(cdk.Stack):
                 "cloudformation:DescribeStackResource",
                 "cloudformation:DescribeStackResources",
                 "cloudformation:GetTemplate",
-                "cloudformation:GetTemplateSummary",
                 "cloudformation:ListStackResources",
-                "cloudformation:ListStacks",
-                "cloudformation:ValidateTemplate",
                 "cloudformation:DescribeChangeSet",
                 "cloudformation:ListChangeSets",
+            ],
+            resources=[
+                forge_stacks_arn,
+                (
+                    f"arn:{self.partition}:cloudformation:{self.region}:"
+                    f"{self.account}:stack/{_TOOLKIT_STACK_NAME}/*"
+                ),
+            ],
+        ))
+        # ListStacks and ValidateTemplate take no resource ARN, and
+        # GetTemplateSummary needs "*" when it summarizes a template body or
+        # URL rather than an existing stack. These are the only
+        # CloudFormation actions granted on "*".
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="CloudFormationUnscopedRead",
+            actions=[
+                "cloudformation:ListStacks",
+                "cloudformation:ValidateTemplate",
+                "cloudformation:GetTemplateSummary",
             ],
             resources=["*"],
         ))
@@ -265,12 +292,44 @@ class InstallerStack(cdk.Stack):
                 ),
             ],
         ))
+        # SeedSampleData runs after ForgeShared is deployed. With the hardened
+        # config its table and policy bucket use the shared CMK. Scope key use
+        # to that key's stable alias; the build role cannot use another key.
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="SeedDataKeyAccess",
+            actions=[
+                "kms:Decrypt",
+                "kms:Encrypt",
+                "kms:ReEncrypt*",
+                "kms:GenerateDataKey*",
+                "kms:DescribeKey",
+            ],
+            resources=[
+                f"arn:{self.partition}:kms:{self.region}:{self.account}:key/*",
+            ],
+            conditions={
+                "ForAnyValue:StringEquals": {
+                    "kms:ResourceAliases": "alias/forge-data-key",
+                },
+            },
+        ))
+        # The CDK CLI checks the bootstrap version in this one parameter. It
+        # normally reads it as the deploy or lookup role; this statement
+        # covers the CLI's fallback to the build role's own credentials. No
+        # other parameter is readable.
+        build_role.add_to_policy(iam.PolicyStatement(
+            sid="CdkBootstrapVersionRead",
+            actions=["ssm:GetParameter", "ssm:GetParameters"],
+            resources=[
+                f"arn:{self.partition}:ssm:{self.region}:{self.account}:"
+                f"parameter/cdk-bootstrap/{qualifier}/version",
+            ],
+        ))
+        # Neither action supports resource-level permissions.
         build_role.add_to_policy(iam.PolicyStatement(
             sid="DeploymentSupport",
             actions=[
                 "sts:GetCallerIdentity",
-                "ssm:GetParameter",
-                "ssm:GetParameters",
                 "ecr:GetAuthorizationToken",
             ],
             resources=["*"],

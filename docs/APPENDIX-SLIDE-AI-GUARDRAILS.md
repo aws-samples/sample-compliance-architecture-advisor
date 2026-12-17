@@ -118,19 +118,19 @@ approves its own work.
 
 | # | Heading | Tag | Protection text |
 |---|---|---|---|
-| 5 | AI designs the customer's solution | AI | Draws only on approved records; must cite a rule for every claim. |
-| 6 | Software re-checks the recommendation | No AI | Auto-compared against the approved-services list; cost math re-calculated. |
+| 5 | AI designs the customer's solution | AI | Told to use only approved records and cite rules. Output is a draft. |
+| 6 | Software re-checks the recommendation | No AI | Flags unapproved services; separates cost totals from hourly rates. |
 | 7 | AI drafts the template, a person approves | AI + Human | Incomplete templates are rejected. FORGE never deploys anything itself. |
 
 ### Bottom bar (full width)
 
 > **The AI never writes the rules and never approves its own work.** It maps services to
-> rules that already exist, cites them, and software discards anything it cannot support.
+> rules that already exist, cites them, and software rejects findings that name no rule.
 
 ### Footnote (small text)
 
-> *Pilot status: platform-level content filters currently run in monitoring mode. Switching
-> them to blocking is a configuration change, not new development.*
+> *Pilot status: platform-level content filters are off by default and start in monitoring
+> mode when enabled. Blocking is an explicit configuration change, not new development.*
 
 ---
 
@@ -143,8 +143,11 @@ Each is technically precise. Softening it makes the slide wrong.
 - **"rejected, not shown"** - a failed check surfaces as a failed run, never as a partial answer.
 - **"Creates nothing new"** (step 4) - that step reorganizes existing approved records and
   cannot introduce content.
-- **"Draws only on approved records"** - enforced by instruction *and* an automatic comparison
-  against the approved-services list.
+- **"Told to use only approved records"** - this is an instruction to the model. Step 6 flags
+  any recommended service that is missing from the approved-services list, but it does not
+  block the recommendation. Never strengthen this to "uses only approved records."
+- **"Output is a draft"** (step 5) - ArchitectIQ output is a starting point for review,
+  not a validated or approved design.
 - **"FORGE never deploys anything itself"** - generated templates are files for human review.
 - **The "No AI" tags on steps 1, 3, and 6** - those are people and conventional software. This
   is the slide's most important visual point; do not merge them into the AI steps.
@@ -158,8 +161,9 @@ All would be inaccurate today.
 2. **"A human approves every AI output."** Untrue. A reviewer approves each PACE evaluation
    before it is published (step 4), and a person reviews the generated template (step 7), but
    not every model output is reviewed individually.
-3. **Present-tense "blocks harmful content."** The guardrail is off by default and detects and reports only when enabled in monitor mode.
-   That is exactly what the footnote covers - which is why the footnote should stay.
+3. **Present-tense "blocks harmful content."** The guardrail is off by default. When it is
+   turned on, it starts in monitor mode, which blocks nothing. It blocks only after an
+   explicit switch to enforce mode. The footnote covers this, so the footnote should stay.
 4. **Any accuracy percentage, hallucination rate, or benchmark.** None has been measured.
 5. **A named model, vendor benchmark, or "state of the art" framing.** Out of scope and it
    dates the slide.
@@ -190,11 +194,12 @@ All would be inaccurate today.
 
 **If asked "so it can't hallucinate?"**
 > It can - any AI can. What we control is whether a hallucination reaches a customer
-> unnoticed. It would have to survive a citation requirement, an automatic comparison
-> against the approved-services list, an independent cost re-calculation, and a human
-> reviewer. Our failures show up as "no answer," not as a confident wrong answer.
+> unnoticed. A compliance finding with no rule behind it is rejected, a reviewer approves
+> each evaluation before it is published, and software flags any recommended service that is
+> not on the approved list. Validation failures show up as "no answer," not as a confident
+> wrong answer. Everything the customer receives is a draft for a person to review.
 
 **If asked about the footnote:**
-> The filters are running and reporting today; we chose not to have them block during the
-> pilot so a false positive couldn't stop a legitimate evaluation. Turning on blocking is a
-> configuration setting.
+> The filters are optional and off by default. When an operator turns them on, they start
+> in monitoring mode, so a false positive cannot stop a legitimate evaluation. Blocking is a
+> separate, explicit configuration setting.

@@ -9,6 +9,8 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from .constructs.key_grants import grant_data_key_decrypt
+
 
 class KnowledgeBaseStack(cdk.Stack):
     """Bedrock RAG stack: OpenSearch Serverless vector store + Knowledge
@@ -194,6 +196,11 @@ class KnowledgeBaseStack(cdk.Stack):
                 ]),
             },
         )
+        # Data CMK (data_protection.cmk): ingestion reads the policy bucket
+        # as this role, and the role writes no table or bucket, so it gets
+        # kms:Decrypt only (see constructs/key_grants.py). The agent role
+        # below reads no table or bucket and gets no key grant.
+        grant_data_key_decrypt(shared_stack, self.kb_role)
         # aoss:APIAccessAll is scoped to the specific collection below,
         # once the collection exists (its id isn't known until then).
         # Kept off the inline policy to avoid collection/* (#37).

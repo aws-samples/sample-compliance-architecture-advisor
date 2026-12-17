@@ -383,7 +383,7 @@ export default function ViewArchitecture() {
         {data?.status === 'COMPLETED' && !cfnData && (
           <div className="card">
             <h2>Deploy This Architecture</h2>
-            <p className="hint">Generate a CloudFormation template from this architecture for 1-click deployment.</p>
+            <p className="hint">Generate a draft CloudFormation template to review and test before deployment.</p>
             <button className="btn btn-success" onClick={handleGenerateCfn} disabled={cfnLoading}>
               {cfnLoading && <span className="spinner" />}
               {cfnLoading ? 'Generating Template (~2 min)...' : 'Generate CloudFormation Template'}

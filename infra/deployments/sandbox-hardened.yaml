@@ -1,19 +1,16 @@
 # FORGE Deployment Configuration - sandbox with data protection enabled
 #
-# Same as sandbox.yaml, plus the data_protection block (see
-# infra/stacks/shared.py): DynamoDB point-in-time recovery, S3 versioning,
-# S3 server access logs, CloudFront access logs and a customer-managed KMS
-# key with rotation. Stateful resources still use DESTROY on teardown
-# because Environment stays "sandbox"; set `retain_data: true` below or
+# Same as sandbox.yaml, plus the Bedrock Guardrail resource in monitor mode
+# and the data_protection block (see infra/stacks/shared.py). That block
+# adds DynamoDB point-in-time recovery, S3 versioning, S3 server access
+# logs, CloudFront access logs and a customer-managed KMS key with
+# rotation. Stateful resources still use DESTROY on teardown because
+# Environment stays "sandbox"; set `retain_data: true` below or
 # Environment: production to keep data after a stack delete.
 #
-# Deploy with:
-#   cdk deploy --all --context config=sandbox-hardened
-#
-# Not covered by this file: API Gateway access logs, Cognito MFA and
-# advanced security, a custom bootstrap execution policy for the installer,
-# and enforce mode for Bedrock Guardrails. Review those before production
-# use.
+# Not covered by this file: Cognito MFA and advanced security, a custom
+# bootstrap execution policy for the installer, and enforce mode for
+# Bedrock Guardrails. Review those before production use.
 #
 # The installer (ForgeInstaller) deploys sandbox.yaml by default; pass
 # ForgeConfig=sandbox-hardened to use this one. Like sandbox.yaml, it is
@@ -24,7 +21,7 @@
 # parameter).
 #
 # Deploy directly (outside the installer) with:
-#   cdk deploy --all --context config=sandbox
+#   cdk deploy --all --context config=sandbox-hardened
 
 partition: aws
 region: us-east-1

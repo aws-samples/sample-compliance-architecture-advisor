@@ -107,7 +107,7 @@ Then:
 1. Sign in as `forge-runner` and start an evaluation.
 2. Confirm the runner cannot open or mutate the review surface.
 3. Sign in separately as `forge-reviewer`.
-4. Review every finding and resolve all follow-up flags. **Confirm** keeps a valid finding open and sends it to remediation. **Accept Risk** requires a justification, authority reference, and future expiry. It records tolerated risk but leaves the unmet requirement in the compliance verdict and receives no generated remediation.
+4. Review every finding and resolve all follow-up flags. **Confirm** keeps a valid finding open, and after approval PACE requests generated remediation for it. **Accept Risk** requires a justification, authority reference, and future expiry. It records tolerated risk but leaves the unmet requirement in the compliance verdict and receives no generated remediation.
 5. Confirm the reviewer cannot start a new evaluation.
 6. Approve the runner's evaluation.
 7. Download the audit trail and verify the runner identity and assessment lifecycle, reviewer and approver identities, timestamps, raw verdict, adjusted verdict, and final review status.

@@ -5,6 +5,8 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from .key_grants import grant_data_key_decrypt, grant_data_key_encrypt_decrypt
+
 
 PACE_FN_PREFIX = "Forge-Pace-"
 
@@ -367,6 +369,22 @@ class PaceComputeConstruct(Construct):
                     ),
                 ]),
             },
+        )
+
+        # Data CMK (data_protection.cmk), sized to each role's data access
+        # (see key_grants.py). no_data_role (health, config) and
+        # remediate_role (Bedrock only) touch neither the table nor a bucket,
+        # so they get no key grant.
+        grant_data_key_decrypt(shared_stack, read_role)
+        grant_data_key_encrypt_decrypt(
+            shared_stack,
+            write_role,
+            start_eval_role,
+            delete_eval_role,
+            presign_role,
+            process_eval_role,
+            process_approval_role,
+            approval_invoker_role,
         )
 
         auth_cfg = config.get("auth", {})

@@ -13,23 +13,24 @@ A defense contractor has to prove that the AWS services they use meet compliance
 **PACE is designed to speed up that check.** An architect picks a service, and PACE uses an AI model to compare it against the rulebooks and produce a report card:
 
 - 🟢 **Green (approved)**, fine as-is.
-- 🟡 **Yellow (conditionally approved)**, usable *if* you apply some configuration changes. PACE tells you exactly which ones.
+- 🟡 **Yellow (conditionally approved)**, usable *if* you apply some configuration changes. PACE names each gap, and after a reviewer approves the evaluation it suggests fixes for the confirmed gaps.
 - 🔴 **Red (not approved)**, a genuine dealbreaker the service can't fix. Rare.
 
 That's the whole job. The rest of this document is *how* it happens.
 
 ---
 
-## The mental model: five steps
+## The mental model: six steps
 
-Think of PACE like getting a document professionally reviewed. First you hand the reviewer the rulebooks (step 0). Then you say "review this service" (step 1). The reviewer reads everything and writes their assessment (step 2). They file the report (step 3). Later, you pull the report back up to read it (step 4).
+Think of PACE like getting a document professionally reviewed. First you hand the reviewer the rulebooks (step 0). Then you say "review this service" (step 1). The AI reads everything and drafts its findings (step 2). PACE files the draft for review (step 3). A second person checks every finding and approves the result, and only then does PACE suggest fixes and publish (step 4). Later, you pull the report back up to read it (step 5).
 
 ```mermaid
 flowchart LR
     S0["0, Load the rulebooks<br/>(done once, ahead of time)"] --> S1["1, Ask PACE to<br/>evaluate a service"]
-    S1 --> S2["2, AI reads the rules<br/>and writes the verdict"]
-    S2 --> S3["3, PACE files the results"]
-    S3 --> S4["4, You read the report"]
+    S1 --> S2["2, AI reads the rules<br/>and drafts the findings"]
+    S2 --> S3["3, PACE files the draft<br/>for review"]
+    S3 --> S4["4, A reviewer approves,<br/>then PACE suggests fixes<br/>and publishes"]
+    S4 --> S5["5, You read the report"]
 ```
 
 We'll walk each step. Two things are worth knowing up front, because they shape everything:
@@ -95,15 +96,18 @@ This is the core. The background worker now does the real work. It moves through
 
 ```mermaid
 stateDiagram-v2
+    state "Awaiting review" as Review
     [*] --> Loading: "Loading compliance frameworks..."
     Loading --> Analyzing: "Analyzing compliance gaps..."
-    Analyzing --> Generating: "Generating recommendations..."
-    Generating --> Complete: verdict is ready
+    Analyzing --> Saving: "Generating recommendations..."
+    Saving --> Review: findings saved, status pending_review
     Loading --> Failed: no readable rulebooks
     Analyzing --> Failed: AI answer was unusable
-    Complete --> [*]
+    Review --> [*]
     Failed --> [*]
 ```
+
+Despite its label, the "Generating recommendations..." stage saves the findings. This run writes no fixes and publishes nothing. It ends in `pending_review`, waiting for a person (step 4).
 
 ### 2a, Gather the rulebook text
 
@@ -120,6 +124,7 @@ flowchart TB
         I2["'Answer in a strict JSON format' (a fixed data shape)"]
         I3["'Every problem you find MUST cite a real rule number<br/>from the documents. Never make one up.'"]
         I4["'Give one verdict per framework.'"]
+        I5["'Findings only. Do not write fixes yet.'"]
     end
     subgraph Material["The material to review (this evaluation's rulebooks)"]
         M1["Service to evaluate: Amazon EKS"]
@@ -149,30 +154,34 @@ flowchart TD
     B -->|"Still no after 3 tries"| FAIL["Mark the evaluation FAILED"]
     A --> C{"Did the answer get<br/>cut off (too long)?"}
     C -->|Yes| D["Give it more room, retry"]
-    A --> E{"Did the safety filter<br/>block it?"}
+    A --> E{"Did the optional safety filter<br/>block it? (enforce mode only)"}
     E -->|Yes| FAIL
 ```
+
+The safety filter is the optional Bedrock Guardrail. It is off by default, and when an operator turns it on it starts in monitor mode, which blocks nothing. It can block a call only after an operator explicitly switches it to enforce mode.
 
 The important principle: **PACE would rather show you "failed" than a wrong answer.** A malformed, cut-off, or uncited result is never saved as if it were real. Failures are loud, not silent.
 
 ---
 
-## Step 3, File the results
+## Step 3, File the draft for review
 
-Once there's a valid verdict, PACE saves it in a few places, each for a different reason:
+Once there's a valid verdict, PACE saves it in a few places, each for a different reason. Nothing is published yet:
 
 ```mermaid
 flowchart LR
     OK["Valid verdict"] --> Full[("Full report<br/>(all the detail)")]
     OK --> Summary[("Quick summary<br/>status + counts + PASS/PARTIAL/FAIL")]
+    OK --> Snapshot[("Original snapshot<br/>the AI's findings as generated")]
     OK --> Audit[("Audit log entry<br/>who · when · which rulebooks")]
-    OK --> Publish[("A shareable assessment file<br/>→ feeds the customer-facing product")]
 ```
 
-1. **The full report**, every gap, strength, remediation, cost note, and ROI figure. This is what you read on the results page.
+1. **The full report**, every gap, strength, cost note, and ROI figure. This is what you read on the results page. It has no fixes yet.
 2. **A quick summary** on the evaluation record, so lists and dashboards can show the headline (the traffic-light verdict and a few counts) without opening the full report every time.
-3. **An audit log entry**, recording *who* ran it, *when*, and *exactly which rulebooks* were used. This is what makes every verdict traceable and attributable.
-4. **A shareable assessment file**, PACE also writes a clean summary that becomes reference material for FORGE's customer-facing product (ArchitectIQ). That handoff is its own topic, see [PACE-ARCHITECTIQ-BOUNDARY.md](PACE-ARCHITECTIQ-BOUNDARY.md).
+3. **An original snapshot**, a write-once copy of the AI's findings, so every later human change can be compared with what the AI first said.
+4. **An audit log entry**, recording *who* ran it, *when*, and *exactly which rulebooks* were used. This is what makes every verdict traceable and attributable.
+
+The evaluation now waits in `pending_review` for a person.
 
 ### How the traffic-light verdict is decided
 
@@ -191,12 +200,25 @@ Most real-world services land on **yellow/PARTIAL**, the useful answer is usuall
 
 ---
 
-## Step 4, Read the report
+## Step 4, A reviewer approves, then PACE suggests fixes and publishes
+
+A reviewer in the `forge-pace-reviewer` group, who must be a different person from the one who ran the evaluation, goes through every finding. Each one gets a disposition, such as **Confirm** (the gap is real) or **Accept Risk** (the gap is real and knowingly tolerated). The reviewer resolves any follow-up flags and then approves the evaluation. See [PACE-PROCESS-FLOW.md](PACE-PROCESS-FLOW.md) for the full list of dispositions.
+
+Publication waits for that approval. Only after it does PACE:
+
+1. **Ask the AI for fixes** for the confirmed gaps. This is a second AI call, checked the same way as step 2. Not every gap gets a generated fix: accepted-risk gaps get none, a confirmed gap can be published without one, and a fix that fails PACE's safety screen (for example, one that grants wildcard permissions) is replaced with a note. Generated fixes are labeled "AI-generated, not reviewed."
+2. **Publish a shareable assessment file**, a clean summary that becomes reference material for FORGE's customer-facing product (ArchitectIQ). That handoff is its own topic, see [PACE-ARCHITECTIQ-BOUNDARY.md](PACE-ARCHITECTIQ-BOUNDARY.md).
+
+If the fix step fails, PACE marks the evaluation failed and publishes nothing. The reviewer's decisions are kept.
+
+---
+
+## Step 5, Read the report
 
 Later, you (or anyone on the team) opens the evaluation. PACE stitches the quick summary and the full report back together and shows:
 
 - the **verdict per framework** (the traffic-light matrix),
-- each **gap**, with the rule it cites and a copy-pasteable **fix**,
+- each **gap**, with the rule it cites and, after approval, the suggested **fix** where PACE generated one,
 - the **strengths** the service already satisfies,
 - **cost** and **ROI** notes,
 - and a **PDF export** for the compliance file.
@@ -226,14 +248,17 @@ flowchart TB
         Up --> Reg
     end
 
-    subgraph Flow["Steps 1-4, One evaluation"]
+    subgraph Flow["Steps 1-5, One evaluation"]
         Start["Start (instant, returns an ID)"]:::work
         Ev1[("DynamoDB: evaluation record<br/>status: pending")]:::store
         Worker["Background worker"]:::work
-        AI["Claude on Bedrock<br/>(reads rules, writes verdict)"]:::ai
+        AI["Claude on Bedrock<br/>(reads rules, drafts findings)"]:::ai
         Check["Validate the answer"]:::work
-        Report[("DynamoDB: full report + summary")]:::store
+        Report[("DynamoDB: full report + summary<br/>+ original snapshot")]:::store
         Audit[("DynamoDB: audit log")]:::store
+        Review["Reviewer adjudicates<br/>and approves"]:::human
+        Fix["Claude on Bedrock<br/>(fixes for confirmed gaps)"]:::ai
+        Pub[("S3: published assessment<br/>validated-services/")]:::store
         Read["Read the report / export PDF"]:::human
     end
 
@@ -245,6 +270,7 @@ flowchart TB
     Worker --> AI --> Check
     Check --> Report
     Check --> Audit
+    Report --> Review -->|"only after approval"| Fix --> Pub
     Report --> Read
     You --> Read
 ```
@@ -259,17 +285,18 @@ You don't need to memorize these, but they're the "how does PACE know X relates 
 | Which rulebooks did this verdict use? | The evaluation record lists them, so any verdict traces to its rules. |
 | Where's the full report vs. the summary? | Both hang off the same evaluation ID, in two parts (a quick summary and a full report). |
 | Who ran this and when? | The audit log entry names the person, the time, and the documents used. |
-| How does the customer-facing product reuse this? | PACE publishes a shareable assessment file (see the boundary doc). |
+| How does the customer-facing product reuse this? | After a reviewer approves, PACE publishes a shareable assessment file (see the boundary doc). |
 
 ---
 
-## The five ideas to take away
+## The six ideas to take away
 
 1. **Two kinds of storage.** Big text (rulebooks, reports) lives in S3; small facts (statuses, summaries, audit) live in DynamoDB; they point at each other.
 2. **The AI works from the real rulebooks,** not its memory, and must cite a real rule for every problem, or the finding is discarded.
 3. **Nothing runs blocking.** You get an ID instantly and poll for the result.
 4. **Bad answers fail loudly.** An unvalidated, cut-off, or uncited result is shown as "failed," never saved as if correct.
 5. **Everything is traceable.** Every verdict records who ran it, when, and against which rules.
+6. **A second person approves before anything is published.** A reviewer who did not run the evaluation must approve it. Only then does PACE generate fixes and publish the assessment.
 
 ---
 

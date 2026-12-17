@@ -15,6 +15,8 @@ from template_helpers import (
     flatten_resource_arns,
     iam_statements,
     resources_of_type,
+    role_statements,
+    statement_actions,
 )
 
 # A minimal template with one deliberately over-broad statement and one
@@ -98,6 +100,48 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(as_list("a"), ["a"])
         self.assertEqual(as_list(["a", "b"]), ["a", "b"])
         self.assertEqual(as_list(None), [])
+
+    def test_role_statements_joins_inline_and_attached_policies(self):
+        """A grant() lands in an attached AWS::IAM::Policy, not inline, so
+        a per-role check must see both. The policy attached to another role
+        must not leak in."""
+        template = {
+            "Resources": {
+                "ReaderRole": {
+                    "Type": "AWS::IAM::Role",
+                    "Properties": {"Policies": [{"PolicyDocument": {
+                        "Statement": [{"Action": "dynamodb:GetItem"}],
+                    }}]},
+                },
+                "OtherRole": {"Type": "AWS::IAM::Role", "Properties": {}},
+                "ReaderDefaultPolicy": {
+                    "Type": "AWS::IAM::Policy",
+                    "Properties": {
+                        "PolicyDocument": {
+                            "Statement": [{"Action": ["kms:Decrypt"]}],
+                        },
+                        "Roles": [{"Ref": "ReaderRole"}],
+                    },
+                },
+                "OtherDefaultPolicy": {
+                    "Type": "AWS::IAM::Policy",
+                    "Properties": {
+                        "PolicyDocument": {
+                            "Statement": {"Action": "s3:PutObject"},
+                        },
+                        "Roles": [{"Ref": "OtherRole"}],
+                    },
+                },
+            }
+        }
+        by_role = role_statements(template)
+        self.assertEqual(sorted(by_role), ["OtherRole", "ReaderRole"])
+        reader = sorted(a for st in by_role["ReaderRole"]
+                        for a in statement_actions(st))
+        self.assertEqual(reader, ["dynamodb:GetItem", "kms:Decrypt"])
+        other = [a for st in by_role["OtherRole"]
+                 for a in statement_actions(st)]
+        self.assertEqual(other, ["s3:PutObject"])
 
 
 class TestRealTemplateLoads(TemplateTestCase):

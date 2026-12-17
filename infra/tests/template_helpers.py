@@ -84,6 +84,41 @@ def as_list(value):
     return value if isinstance(value, list) else [value]
 
 
+def statement_actions(statement):
+    """The Action of a statement as a list."""
+    return as_list(statement.get("Action"))
+
+
+def role_statements(template):
+    """Every IAM statement that applies to each role, by role logical ID.
+
+    Collects the role's inline Policies and each AWS::IAM::Policy that
+    attaches to it by Ref, which is where CDK puts grant() statements. A
+    test that reads only one of the two misses half of a role's access.
+    """
+    resources = template.get("Resources", {})
+    out = {
+        lid: []
+        for lid, res in resources.items()
+        if res.get("Type") == "AWS::IAM::Role"
+    }
+    for lid in out:
+        props = resources[lid].get("Properties", {})
+        for pol in props.get("Policies", []) or []:
+            out[lid].extend(
+                as_list(pol.get("PolicyDocument", {}).get("Statement"))
+            )
+    for res in resources.values():
+        if res.get("Type") != "AWS::IAM::Policy":
+            continue
+        props = res.get("Properties", {})
+        statements = as_list(props.get("PolicyDocument", {}).get("Statement"))
+        for ref in props.get("Roles", []) or []:
+            if isinstance(ref, dict) and ref.get("Ref") in out:
+                out[ref["Ref"]].extend(statements)
+    return out
+
+
 def flatten_resource_arns(statement):
     """Resource ARNs of a statement as flat strings.
 

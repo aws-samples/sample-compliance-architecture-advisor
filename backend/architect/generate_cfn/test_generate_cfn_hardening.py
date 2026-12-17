@@ -551,6 +551,19 @@ class GeneratedTemplateSecurityTest(_Base):
         with self.assertRaisesRegex(ValueError, "public ingress"):
             self.idx._validate_generated_template(template)
 
+    def test_rejects_public_database_string_true(self):
+        template = json.dumps({
+            "AWSTemplateFormatVersion": "2010-09-09",
+            "Resources": {
+                "Database": {
+                    "Type": "AWS::RDS::DBInstance",
+                    "Properties": {"PubliclyAccessible": "true"},
+                },
+            },
+        })
+        with self.assertRaisesRegex(ValueError, "public database"):
+            self.idx._validate_generated_template(template)
+
     def test_accepts_and_normalizes_private_template(self):
         template = json.dumps({
             "AWSTemplateFormatVersion": "2010-09-09",
@@ -560,6 +573,325 @@ class GeneratedTemplateSecurityTest(_Base):
         })
         normalized = self.idx._validate_generated_template(template)
         self.assertEqual(json.loads(normalized)["Resources"]["Bucket"]["Type"], "AWS::S3::Bucket")
+
+
+def _template(resources):
+    return json.dumps({
+        "AWSTemplateFormatVersion": "2010-09-09",
+        "Resources": resources,
+    })
+
+
+def _bucket_policy(principal):
+    """A bucket policy resource that grants s3:GetObject to `principal`."""
+    return {
+        "Policy": {
+            "Type": "AWS::S3::BucketPolicy",
+            "Properties": {
+                "Bucket": {"Ref": "Bucket"},
+                "PolicyDocument": {
+                    "Version": "2012-10-17",
+                    "Statement": [{
+                        "Effect": "Allow",
+                        "Principal": principal,
+                        "Action": "s3:GetObject",
+                        "Resource": {"Fn::Sub": "${Bucket.Arn}/*"},
+                    }],
+                },
+            },
+        },
+    }
+
+
+def _bucket_with_block(config):
+    return {
+        "Bucket": {
+            "Type": "AWS::S3::Bucket",
+            "Properties": {"PublicAccessBlockConfiguration": config},
+        },
+    }
+
+
+_POLICY_PRINCIPAL_PATH = (
+    r"Resources\.Policy\.Properties\.PolicyDocument\.Statement\[0\]\.Principal"
+)
+_PAB_PATH = r"Resources\.Bucket\.Properties\.PublicAccessBlockConfiguration"
+
+# One role in the deploying account, built from pseudo parameters so the
+# sample carries no account ID.
+_SCOPED_ROLE_ARN = {
+    "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/reader",
+}
+
+_ALL_BLOCKED = {
+    "BlockPublicAcls": True,
+    "BlockPublicPolicy": True,
+    "IgnorePublicAcls": True,
+    "RestrictPublicBuckets": True,
+}
+
+
+class PublicPrincipalTest(_Base):
+    """A Principal that names every caller is rejected in each common shape,
+    not only as the bare string "*". IAM treats "*" and {"AWS": "*"} the
+    same: both include anonymous callers."""
+
+    def assertWildcardPrincipal(self, template, path=_POLICY_PRINCIPAL_PATH):
+        with self.assertRaisesRegex(
+            ValueError,
+            rf"^Generated template contains wildcard privilege at {path}$",
+        ):
+            self.idx._validate_generated_template(template)
+
+    def test_rejects_aws_wildcard_object(self):
+        self.assertWildcardPrincipal(_template(_bucket_policy({"AWS": "*"})))
+
+    def test_rejects_aws_wildcard_list(self):
+        self.assertWildcardPrincipal(_template(_bucket_policy({"AWS": ["*"]})))
+
+    def test_rejects_equivalent_nesting(self):
+        cases = {
+            "bare string, the existing rule": "*",
+            "wildcard next to a scoped principal": {"AWS": [_SCOPED_ROLE_ARN, "*"]},
+            "wildcard inside Fn::If": {
+                "AWS": {"Fn::If": ["ShareWidely", "*", _SCOPED_ROLE_ARN]},
+            },
+            "map wrapped in Fn::If": {
+                "Fn::If": ["ShareWidely", {"AWS": "*"}, {"AWS": _SCOPED_ROLE_ARN}],
+            },
+            "nested list": {"AWS": [["*"]]},
+            "another principal type": {"Service": "*"},
+        }
+        for name, principal in cases.items():
+            with self.subTest(case=name):
+                self.assertWildcardPrincipal(_template(_bucket_policy(principal)))
+
+    def test_rejects_a_wildcard_built_from_a_longer_string(self):
+        """Fn::Sub renders "${Empty}*" as "*", so a Principal string fails
+        when it contains "*" anywhere, not only when it equals "*". IAM does
+        not allow a partial wildcard in a principal name or ARN, so the
+        second case is rejected before it can reach deployment."""
+        cases = {
+            "Fn::Sub that renders the wildcard": {
+                "AWS": {"Fn::Sub": ["${Empty}*", {"Empty": ""}]},
+            },
+            "partial wildcard in a role ARN": {
+                "AWS": {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/*"},
+            },
+        }
+        for name, principal in cases.items():
+            with self.subTest(case=name):
+                self.assertWildcardPrincipal(_template(_bucket_policy(principal)))
+
+    def test_rejects_wildcard_principal_in_role_trust_policy(self):
+        template = _template({
+            "Role": {
+                "Type": "AWS::IAM::Role",
+                "Properties": {
+                    "AssumeRolePolicyDocument": {
+                        "Version": "2012-10-17",
+                        "Statement": [{
+                            "Effect": "Allow",
+                            "Principal": {"AWS": "*"},
+                            "Action": "sts:AssumeRole",
+                        }],
+                    },
+                },
+            },
+        })
+        self.assertWildcardPrincipal(
+            template,
+            r"Resources\.Role\.Properties\.AssumeRolePolicyDocument"
+            r"\.Statement\[0\]\.Principal",
+        )
+
+    def test_accepts_scoped_principals(self):
+        cases = {
+            "scoped role ARN": {"AWS": _SCOPED_ROLE_ARN},
+            "list of scoped role ARNs": {
+                "AWS": [_SCOPED_ROLE_ARN, {"Fn::GetAtt": ["ReaderRole", "Arn"]}],
+            },
+            "service principal": {"Service": "cloudfront.amazonaws.com"},
+            "Fn::Sub with a variable map and no wildcard": {
+                "AWS": {"Fn::Sub": [
+                    "arn:${AWS::Partition}:iam::${Account}:root",
+                    {"Account": {"Ref": "AWS::AccountId"}},
+                ]},
+            },
+        }
+        for name, principal in cases.items():
+            with self.subTest(case=name):
+                normalized = self.idx._validate_generated_template(
+                    _template(_bucket_policy(principal))
+                )
+                statement = json.loads(normalized)["Resources"]["Policy"][
+                    "Properties"]["PolicyDocument"]["Statement"][0]
+                self.assertEqual(statement["Principal"], principal)
+
+
+class PublicAccessBlockTest(_Base):
+    """S3 Block Public Access stays fully on in a generated template."""
+
+    # Spelled out here, not read from index.py, so a typo there fails.
+    SETTINGS = (
+        "BlockPublicAcls",
+        "BlockPublicPolicy",
+        "IgnorePublicAcls",
+        "RestrictPublicBuckets",
+    )
+
+    def validate(self, config):
+        return self.idx._validate_generated_template(
+            _template(_bucket_with_block(config))
+        )
+
+    def test_rejects_each_setting_set_to_false(self):
+        for name in self.SETTINGS:
+            with self.subTest(setting=name):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    r"^Generated template contains a disabled S3 public access "
+                    rf"block setting at {_PAB_PATH}\.{name}$",
+                ):
+                    self.validate(dict(_ALL_BLOCKED, **{name: False}))
+
+    def test_rejects_string_false(self):
+        """CloudFormation also accepts "false" for a Boolean property."""
+        for value in ("false", "False"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    rf"disabled S3 public access block setting at "
+                    rf"{_PAB_PATH}\.BlockPublicPolicy$",
+                ):
+                    self.validate(dict(_ALL_BLOCKED, BlockPublicPolicy=value))
+
+    def test_rejects_a_missing_setting(self):
+        """Only true turns a setting on, so leaving one out leaves it off."""
+        for name in self.SETTINGS:
+            with self.subTest(setting=name):
+                config = {k: v for k, v in _ALL_BLOCKED.items() if k != name}
+                with self.assertRaisesRegex(
+                    ValueError,
+                    r"^Generated template contains an incomplete S3 public access "
+                    rf"block at {_PAB_PATH}: {name} must be true$",
+                ):
+                    self.validate(config)
+
+    def test_rejects_a_setting_that_cannot_be_verified(self):
+        """A Ref or Fn::If could resolve to false at deploy time."""
+        for value in (
+            {"Ref": "RestrictParam"},
+            {"Fn::If": ["Strict", True, False]},
+            None,
+        ):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    rf"incomplete S3 public access block at {_PAB_PATH}: "
+                    r"RestrictPublicBuckets must be true$",
+                ):
+                    self.validate(dict(_ALL_BLOCKED, RestrictPublicBuckets=value))
+
+    def test_rejects_a_false_setting_wherever_it_appears(self):
+        cases = {
+            "access point": (
+                {
+                    "AccessPoint": {
+                        "Type": "AWS::S3::AccessPoint",
+                        "Properties": {
+                            "Bucket": {"Ref": "Bucket"},
+                            "PublicAccessBlockConfiguration": dict(
+                                _ALL_BLOCKED, IgnorePublicAcls=False,
+                            ),
+                        },
+                    },
+                },
+                r"Resources\.AccessPoint\.Properties"
+                r"\.PublicAccessBlockConfiguration\.IgnorePublicAcls",
+            ),
+            "custom resource property": (
+                {
+                    "Settings": {
+                        "Type": "Custom::BucketSettings",
+                        "Properties": {
+                            "ServiceToken": {"Fn::GetAtt": ["SettingsFn", "Arn"]},
+                            "BlockPublicAcls": False,
+                        },
+                    },
+                },
+                r"Resources\.Settings\.Properties\.BlockPublicAcls",
+            ),
+        }
+        for name, (resources, path) in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    r"^Generated template contains a disabled S3 public access "
+                    rf"block setting at {path}$",
+                ):
+                    self.idx._validate_generated_template(_template(resources))
+
+    def test_accepts_all_four_settings_true(self):
+        for config in (_ALL_BLOCKED, {name: "true" for name in self.SETTINGS}):
+            with self.subTest(config=config):
+                normalized = json.loads(self.validate(config))
+                self.assertEqual(
+                    normalized["Resources"]["Bucket"]["Properties"][
+                        "PublicAccessBlockConfiguration"],
+                    config,
+                )
+
+
+class ValidationBeforeStorageTest(_GenerateBase):
+    """_generate validates the model output before put_object, the presigned
+    URLs and the COMPLETED write, so a rejected template is never stored or
+    offered for download or deployment."""
+
+    def test_rejected_template_is_never_stored_or_returned(self):
+        original = _BEDROCK.template
+        self.addCleanup(setattr, _BEDROCK, "template", original)
+        cases = {
+            "wildcard principal object": (
+                _template(_bucket_policy({"AWS": "*"})),
+                "wildcard privilege",
+            ),
+            "public access block setting false": (
+                _template(_bucket_with_block(
+                    dict(_ALL_BLOCKED, BlockPublicPolicy=False),
+                )),
+                "disabled S3 public access block",
+            ),
+        }
+        for name, (template, reason) in cases.items():
+            with self.subTest(case=name):
+                _TABLE.updates = []
+                _S3.objects = []
+                _BEDROCK.template = template
+                self._run_generate()
+                self.assertEqual(_S3.objects, [], "a rejected template was stored")
+                self.assertEqual(len(_TABLE.updates), 1)
+                values = _TABLE.updates[0]["ExpressionAttributeValues"]
+                self.assertEqual(values[":s"], "FAILED")
+                self.assertIn(reason, values[":e"])
+                # No download URL, console URL or preview reached the row,
+                # so the poll handler has nothing to return.
+                self.assertNotIn(":u", values)
+                self.assertNotIn(":c", values)
+                self.assertNotIn(":p", values)
+
+        # Positive control on the same harness: a compliant template with the
+        # same resource shapes is stored and completed, so the assertions
+        # above are not passing on a path that never stores anything.
+        _TABLE.updates = []
+        _S3.objects = []
+        _BEDROCK.template = _template(dict(
+            _bucket_policy({"AWS": _SCOPED_ROLE_ARN}),
+            **_bucket_with_block(_ALL_BLOCKED),
+        ))
+        self._run_generate()
+        self.assertEqual(len(_S3.objects), 1)
+        self.assertEqual(self._final_status(), "COMPLETED")
 
 
 if __name__ == "__main__":
