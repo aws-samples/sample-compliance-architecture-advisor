@@ -546,6 +546,36 @@ class GeneratedTemplateSecurityTest(_Base):
         with self.assertRaisesRegex(ValueError, "wildcard privilege"):
             self.idx._validate_generated_template(template)
 
+    def test_accepts_one_whole_response_json_fence(self):
+        template = json.dumps({
+            "AWSTemplateFormatVersion": "2010-09-09",
+            "Resources": {},
+        })
+        normalized = self.idx._validate_generated_template(
+            "```json\n%s\n```" % template
+        )
+        self.assertEqual(json.loads(normalized)["Resources"], {})
+
+    def test_rejects_prose_around_a_json_fence(self):
+        template = json.dumps({
+            "AWSTemplateFormatVersion": "2010-09-09",
+            "Resources": {},
+        })
+        with self.assertRaisesRegex(ValueError, "not valid CloudFormation JSON"):
+            self.idx._validate_generated_template(
+                "Here is the template:\n```json\n%s\n```" % template
+            )
+
+    def test_rejects_multiple_json_fences(self):
+        template = json.dumps({
+            "AWSTemplateFormatVersion": "2010-09-09",
+            "Resources": {},
+        })
+        with self.assertRaisesRegex(ValueError, "not valid CloudFormation JSON"):
+            self.idx._validate_generated_template(
+                "```json\n%s\n```\n```json\n%s\n```" % (template, template)
+            )
+
     def test_rejects_public_ingress(self):
         template = json.dumps({
             "AWSTemplateFormatVersion": "2010-09-09",
@@ -558,6 +588,23 @@ class GeneratedTemplateSecurityTest(_Base):
         })
         with self.assertRaisesRegex(ValueError, "public ingress"):
             self.idx._validate_generated_template(template)
+
+    def test_intrinsic_cidr_and_access_control_do_not_crash_validator(self):
+        template = json.dumps({
+            "AWSTemplateFormatVersion": "2010-09-09",
+            "Resources": {
+                "Ingress": {
+                    "Type": "AWS::EC2::SecurityGroupIngress",
+                    "Properties": {"CidrIp": {"Ref": "AllowedCidr"}},
+                },
+                "Bucket": {
+                    "Type": "AWS::S3::Bucket",
+                    "Properties": {"AccessControl": {"Ref": "BucketAcl"}},
+                },
+            },
+        })
+        normalized = self.idx._validate_generated_template(template)
+        self.assertEqual(len(json.loads(normalized)["Resources"]), 2)
 
     def test_rejects_public_database_string_true(self):
         template = json.dumps({
