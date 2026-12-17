@@ -89,7 +89,11 @@ def _run(jobs):
         # Keep a context or account from an outer `cdk` run out of the child.
         for var in ("CDK_CONTEXT_JSON", "CDK_OUTDIR", "CDK_DEFAULT_ACCOUNT"):
             env.pop(var, None)
-        proc = subprocess.run(
+        # Fixed argv, shell=False, and no caller-controlled input. `spec` and
+        # `infra` are paths created by this test harness under its own fresh
+        # temporary directory. The child process isolates jsii/CDK global
+        # state between synth configurations.
+        proc = subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
             [sys.executable, os.path.abspath(__file__), spec],
             cwd=infra,
             env=env,
