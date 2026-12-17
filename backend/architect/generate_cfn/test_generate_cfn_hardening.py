@@ -58,6 +58,7 @@ class _FakeBedrock:
     def __init__(self):
         self.error = None
         self.call_count = 0
+        self.payloads = []
         self.template = json.dumps({
             "AWSTemplateFormatVersion": "2010-09-09",
             "Resources": {},
@@ -65,6 +66,7 @@ class _FakeBedrock:
 
     def invoke_model(self, **kwargs):
         self.call_count += 1
+        self.payloads.append(json.loads(kwargs["body"]))
         if self.error is not None:
             raise self.error
         payload = {
@@ -163,6 +165,7 @@ class _Base(unittest.TestCase):
         _TABLE.item = {}
         _TABLE.updates = []
         _BEDROCK.call_count = 0
+        _BEDROCK.payloads = []
         _BEDROCK.error = None
         _LAMBDA.invocations = []
         _S3.objects = []
@@ -453,6 +456,11 @@ class GenerateSuccessTest(_GenerateBase):
             json.loads(_S3.objects[0]["Body"])["AWSTemplateFormatVersion"],
             "2010-09-09",
         )
+
+    def test_uses_enough_output_budget_for_realistic_templates(self):
+        self._run_generate()
+        self.assertEqual(len(_BEDROCK.payloads), 1)
+        self.assertGreaterEqual(_BEDROCK.payloads[0]["max_tokens"], 32000)
 
     def test_recovers_after_a_transient_failure(self):
         """The point of the fix: a throttle no longer fails the run."""

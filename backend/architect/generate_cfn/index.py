@@ -608,7 +608,7 @@ CRITICAL SECURITY AND FORMAT RULES:
         cfn_response = _invoke_model_with_retry(
             json.dumps({
                 "anthropic_version": "bedrock-2023-05-31",
-                "max_tokens": 16000,
+                "max_tokens": 32000,
                 "messages": [{"role": "user", "content": prompt}],
             }),
             context,
