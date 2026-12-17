@@ -20,11 +20,12 @@ Only the child process imports aws_cdk.
 """
 import copy
 import json
+import multiprocessing
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
+import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INFRA_DIR = os.path.dirname(HERE)
@@ -89,22 +90,26 @@ def _run(jobs):
         # Keep a context or account from an outer `cdk` run out of the child.
         for var in ("CDK_CONTEXT_JSON", "CDK_OUTDIR", "CDK_DEFAULT_ACCOUNT"):
             env.pop(var, None)
-        # Fixed argv, shell=False, and no caller-controlled input. `spec` and
-        # `infra` are paths created by this test harness under its own fresh
-        # temporary directory. The child process isolates jsii/CDK global
-        # state between synth configurations.
-        proc = subprocess.run(  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-audit
-            [sys.executable, os.path.abspath(__file__), spec],
-            cwd=infra,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=_SYNTH_TIMEOUT_S,
+        error_path = os.path.join(root, "child-error.txt")
+        ctx = multiprocessing.get_context("spawn")
+        proc = ctx.Process(
+            target=_child_entry,
+            args=(spec, infra, env, error_path),
         )
-        if proc.returncode != 0:
+        proc.start()
+        proc.join(_SYNTH_TIMEOUT_S)
+        if proc.is_alive():
+            proc.terminate()
+            proc.join()
+            raise RuntimeError("synth child process timed out")
+        if proc.exitcode != 0:
+            detail = ""
+            if os.path.exists(error_path):
+                with open(error_path) as fh:
+                    detail = fh.read()[-4000:]
             raise RuntimeError(
                 "synth child process failed (exit %d):\n%s"
-                % (proc.returncode, proc.stderr[-4000:])
+                % (proc.exitcode, detail)
             )
 
         suffix = ".template.json"
@@ -143,6 +148,19 @@ def _touch(path):
 
 
 # --- child process -------------------------------------------------------
+
+
+def _child_entry(spec_path, cwd, env, error_path):
+    """Run one isolated CDK synthesis worker without executing a command."""
+    os.chdir(cwd)
+    os.environ.clear()
+    os.environ.update(env)
+    try:
+        _child_main(spec_path)
+    except BaseException:
+        with open(error_path, "w") as fh:
+            traceback.print_exc(file=fh)
+        raise
 
 
 def _child_main(spec_path):
@@ -198,7 +216,3 @@ def _child_main(spec_path):
         else:
             raise ValueError("unknown job kind %r" % job["kind"])
         app.synth()
-
-
-if __name__ == "__main__":
-    _child_main(sys.argv[1])
