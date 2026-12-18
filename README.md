@@ -232,8 +232,3 @@ Check these items before and after deletion:
 ![ArchitectIQ architecture output](docs/screenshots/ArchitectIQ-eval.png)ArchitectIQ returns the generated architecture diagram with tabs for the written description, CFN parameters, compliance check, and cost estimate, plus a button that generates a draft CloudFormation template to review and test before deployment.
 
 To stand up your own instance, follow the [Implementation Guide](#implementation-guide) above.
-
----
-
-**Policy Pioneers** · Hackathon 2026  
-Ryan Robb · Joseph DiMaggio · Tanya Pal · Cenk Kavcar
