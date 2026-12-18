@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FORGE, Framework-Optimized Reference Generation Engine</title>
+  <style>
+    :root {
+      --bg: #0b1f3a;
+      --bg-soft: #11294d;
+      --accent: #f5b400;
+      --text: #e9eef7;
+      --muted: #98a3b8;
+      --card: rgba(255, 255, 255, 0.04);
+      --card-border: rgba(255, 255, 255, 0.08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 20% 0%, var(--bg-soft) 0%, var(--bg) 70%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      padding: 28px 48px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--bg);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 22px;
+    }
+    .brand-name { font-weight: 700; letter-spacing: 0.5px; }
+    .brand-tag { color: var(--muted); font-size: 13px; }
+    main {
+      max-width: 1080px;
+      margin: 32px auto 64px;
+      padding: 0 48px;
+    }
+    h1 {
+      font-size: 44px;
+      line-height: 1.15;
+      margin: 24px 0 16px;
+      font-weight: 700;
+    }
+    h1 .accent { color: var(--accent); }
+    .lede {
+      color: var(--muted);
+      font-size: 18px;
+      max-width: 720px;
+      margin: 0 0 48px;
+      line-height: 1.6;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 24px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 28px;
+      text-decoration: none;
+      color: inherit;
+      transition: transform 120ms ease, border-color 120ms ease;
+      display: flex;
+      flex-direction: column;
+    }
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+    }
+    .pill {
+      align-self: flex-start;
+      font-size: 11px;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: rgba(245, 180, 0, 0.1);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 8px; font-size: 24px; }
+    .card p { margin: 0 0 16px; color: var(--muted); line-height: 1.5; }
+    .arrow { color: var(--accent); font-weight: 600; }
+    footer {
+      color: var(--muted);
+      font-size: 12px;
+      padding: 24px 48px;
+      border-top: 1px solid var(--card-border);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="logo">F</div>
+    <div>
+      <div class="brand-name">FORGE</div>
+      <div class="brand-tag">Framework-Optimized Reference Generation Engine</div>
+    </div>
+  </header>
+
+  <main>
+    <h1>Reference AWS architectures, <span class="accent">forged</span> from validated policy.</h1>
+    <p class="lede">
+      FORGE unifies compliance evaluation and architecture advisory into a single
+      serverless platform. Architects validate AWS services against frameworks,
+      and customers receive recommendations grounded in those validated assessments.
+    </p>
+
+    <div class="cards">
+      <a class="card" href="/evaluate/">
+        <span class="pill">Internal, Architects</span>
+        <h2>PACE</h2>
+        <p>Evaluate AWS services against compliance frameworks. Upload policy
+        documents, generate gap analyses, and publish validated assessments.</p>
+        <span class="arrow">Open PACE →</span>
+      </a>
+      <a class="card" href="/architect/">
+        <span class="pill">Customer-facing</span>
+        <h2>ArchitectIQ</h2>
+        <p>Describe a workload, receive a reference architecture
+        with compliance considerations to review, backed by PACE-validated
+        services and a generated CloudFormation template.</p>
+        <span class="arrow">Open ArchitectIQ →</span>
+      </a>
+    </div>
+  </main>
+
+  <footer>FORGE · Policy Pioneers · Hackathon 2026</footer>
+
+  <script>
+    // Internal users with an active session skip straight to the dashboard.
+    // Customers (forge-customer only) stay on this landing page.
+    (function () {
+      try {
+        // Session lives in sessionStorage (see frontend/shared/src/auth.ts,
+        // #32), not localStorage. Fall back to localStorage only to catch a
+        // session from a pre-#32 bundle still open in another tab.
+        var raw = sessionStorage.getItem('forge_auth')
+          || localStorage.getItem('forge_auth');
+        if (!raw) return;
+        var auth = JSON.parse(raw);
+        var token = auth.idToken;
+        if (!token) return;
+        var payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+        var groups = payload['cognito:groups'] || [];
+        if (groups.indexOf('forge-internal') !== -1 || groups.indexOf('forge-pace-admin') !== -1) {
+          window.location.replace('/evaluate/');
+        }
+      } catch (e) { /* no redirect on parse failure */ }
+    })();
+  </script>
+</body>
+</html>

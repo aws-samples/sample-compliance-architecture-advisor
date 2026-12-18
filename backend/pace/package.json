@@ -1,0 +1,29 @@
+{
+  "name": "@forge/pace-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FORGE PACE backend Lambda functions (TypeScript, Node 20)",
+  "type": "module",
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node esbuild.config.mjs && node --test dist-test/*.test.js"
+  },
+  "dependencies": {
+    "@aws-lambda-powertools/logger": "2.33.0",
+    "@aws-sdk/client-bedrock-agent": "3.1045.0",
+    "@aws-sdk/client-bedrock-runtime": "3.1045.0",
+    "@aws-sdk/client-dynamodb": "3.1045.0",
+    "@aws-sdk/client-lambda": "3.1045.0",
+    "@aws-sdk/client-s3": "3.1045.0",
+    "@aws-sdk/lib-dynamodb": "3.1045.0",
+    "@aws-sdk/s3-request-presigner": "3.1045.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "8.10.145",
+    "@types/node": "20.14.0",
+    "esbuild": "^0.28.2",
+    "typescript": "5.6.3"
+  }
+}
